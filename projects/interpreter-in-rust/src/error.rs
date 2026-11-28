@@ -9,4 +9,11 @@ pub enum LoxError {
 
     #[error("[line {line}] scan error: {message}")]
     Scan { line: usize, message: String },
+
+    #[error("[line {line}] parse error at '{lexeme}': {message}")]
+    Parse {
+        line: usize,
+        lexeme: String,
+        message: String,
+    },
 }
