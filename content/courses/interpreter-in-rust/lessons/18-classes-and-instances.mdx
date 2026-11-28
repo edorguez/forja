@@ -1,0 +1,274 @@
+---
+title: Classes and Instances
+module: classes
+order: 18
+estMinutes: 35
+checkpoint: interp-ch-18-classes
+objectives:
+  - Parse class declarations and store their methods
+  - Create instances by calling a class
+  - Read and write instance fields with dot syntax
+---
+
+A function groups statements. A class groups state and behaviour around a
+concept. This lesson introduces classes as values, instances as objects, and
+dot syntax for fields.
+
+Methods are parsed now but not callable yet; that is the next lesson. This
+checkpoint gets the object model in place: a class can be called, an instance
+can hold fields, and property access works.
+
+<Why>
+A class is a bag of methods plus a name. An instance is a bag of fields plus a
+reference to its class. Keeping those two bags separate is what lets instances
+have per-object state while sharing behaviour. Dot syntax is the bridge: read a
+field from the instance, or (later) find a method on the class.
+</Why>
+
+<Callout type="definition">
+An **instance** is a runtime object with its own fields and a pointer to the
+class that created it. The **class** holds shared methods; the instance holds
+per-object data.
+</Callout>
+
+## Parsing a class
+
+```rust title="src/parser.rs"
+    fn class_declaration(&mut self) -> Result<Stmt, LoxError> {
+        let name = self.consume(TokenKind::Identifier, "expect class name")?;
+        self.consume(TokenKind::LeftBrace, "expect '{' before class body")?;
+
+        let mut methods = Vec::new();
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            match self.function("method")? {
+                Stmt::Function(declaration) => methods.push(declaration),
+                _ => unreachable!("function() always returns a function statement"),
+            }
+        }
+
+        self.consume(TokenKind::RightBrace, "expect '}' after class body")?;
+        Ok(Stmt::Class {
+            name,
+            superclass: None,
+            methods,
+        })
+    }
+```
+
+`function("method")` reuses the function parser with method-specific error
+messages. The methods are stored on the class statement; the interpreter will
+turn them into function values in the class value.
+
+At this checkpoint `superclass` is always `None`; inheritance arrives three
+lessons later.
+
+## Dot syntax
+
+A dot is a postfix operator, like a call. The parser's postfix loop handles both:
+
+```rust title="src/parser.rs"
+    fn call(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.primary()?;
+
+        loop {
+            if self.matches(&[TokenKind::LeftParen]) {
+                expr = self.finish_call(expr)?;
+            } else if self.matches(&[TokenKind::Dot]) {
+                let name = self.consume(TokenKind::Identifier, "expect property name after '.'")?;
+                expr = Expr::Get {
+                    object: Box::new(expr),
+                    name,
+                };
+            } else {
+                break;
+            }
+        }
+
+        Ok(expr)
+    }
+```
+
+A property read is `Expr::Get`. A property write is a `Get` on the left of `=`:
+
+<Callout type="gotcha">
+`f.bar = 1` is not parsed as `(f.bar) = 1` by accident. The assignment parser
+checks the left expression: if it is a `Get`, it builds a `Set` node. This is the
+same l-value inspection that made `1 = 2` an error.
+</Callout>
+
+## Creating a class value
+
+```rust title="src/interpreter.rs"
+            Stmt::Class { name, methods, .. } => {
+                let mut method_map = HashMap::new();
+
+                for method in methods {
+                    let function = LoxFunction {
+                        declaration: method.clone(),
+                        closure: self.environment.clone(),
+                        is_initializer: method.name.lexeme == "init",
+                    };
+                    method_map.insert(method.name.lexeme.clone(), Rc::new(function));
+                }
+
+                let class = Rc::new(LoxClass {
+                    name: name.lexeme.clone(),
+                    superclass: None,
+                    methods: method_map,
+                });
+                self.environment
+                    .borrow_mut()
+                    .define(&name.lexeme, Value::Class(class));
+                Ok(Flow::Normal)
+            }
+```
+
+Every method becomes a `LoxFunction` capturing the class declaration's
+environment. The method map is keyed by name. `init` is marked as an initializer
+now; the constructor behaviour comes in lesson 20.
+
+## Instances and fields
+
+Calling a class creates an instance. At this checkpoint a class takes no
+arguments; constructor arguments arrive with initializers.
+
+```rust title="src/interpreter.rs"
+            Value::Class(class) => {
+                if !arguments.is_empty() {
+                    return Err(self.arity_error(paren, 0, arguments.len()));
+                }
+                let instance = Rc::new(RefCell::new(LoxInstance {
+                    class: class.clone(),
+                    fields: HashMap::new(),
+                }));
+                Ok(Value::Instance(instance))
+            }
+```
+
+At this checkpoint `find_method("init")` is not used yet in the class arm; the
+constructor handling shown here is where the next lessons are headed. For now,
+`Foo()` creates an empty instance and rejects arguments.
+
+Fields are per-instance maps:
+
+```rust title="src/interpreter.rs"
+            Expr::Get { object, name } => {
+                let object = self.evaluate(object)?;
+                match object {
+                    Value::Instance(instance) => {
+                        let field = instance.borrow().fields.get(&name.lexeme).cloned();
+                        match field {
+                            Some(value) => Ok(value),
+                            None => Err(self.runtime_error(
+                                name,
+                                format!("undefined property '{}'", name.lexeme),
+                            )),
+                        }
+                    }
+                    _ => Err(self.runtime_error(name, "only instances have properties")),
+                }
+            }
+```
+
+```rust title="src/interpreter.rs"
+            Expr::Set {
+                object,
+                name,
+                value,
+            } => {
+                let object = self.evaluate(object)?;
+                let value = self.evaluate(value)?;
+                match object {
+                    Value::Instance(instance) => {
+                        instance
+                            .borrow_mut()
+                            .fields
+                            .insert(name.lexeme.clone(), value.clone());
+                        Ok(value)
+                    }
+                    _ => Err(self.runtime_error(name, "only instances have fields")),
+                }
+            }
+```
+
+`Get` reads; `Set` writes and returns the assigned value, so chained assignment
+works.
+
+<Diagram
+  code={`flowchart LR
+  Class["class Foo { methods }"] --> Instance["Foo instance"]
+  Instance --> FieldA["field: bar"]
+  Instance --> Class`}
+  caption="An instance points to its class and owns its own fields."
+/>
+
+## What works now
+
+```text
+class Foo {}
+
+var f = Foo();
+f.bar = "field";
+print f.bar;   // field
+print Foo;     // Foo
+print f;       // Foo instance
+```
+
+Methods are stored but not reachable yet: `f.method` errors with "undefined
+property". Lesson 19 adds method lookup and `this`.
+
+## Tests
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn creates_instances_and_reads_fields() {
+        assert_eq!(
+            run("class Foo {} var f = Foo(); f.bar = 1; print f.bar;").unwrap(),
+            "1\n"
+        );
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn prints_classes_and_instances() {
+        assert_eq!(
+            run("class Foo {} print Foo; print Foo();").unwrap(),
+            "Foo\nFoo instance\n"
+        );
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn rejects_fields_on_non_instances() {
+        let error = run("var a = 1; a.b = 2;").unwrap_err();
+        assert!(error.to_string().contains("only instances have fields"));
+    }
+```
+
+<Callout type="worth-knowing">
+Instances are `Rc<RefCell<LoxInstance>>` for the same reason environments are:
+methods will need to share the instance and mutate its fields. The `RefCell` is
+what lets `this.x = 1` mutate an object that other bindings also point to.
+</Callout>
+
+<Challenge>
+Add an introspection property `klass` that returns the instance's class name as a
+string: `Foo().klass` prints `Foo`. It should be checked before fields so a field
+named `klass` cannot shadow it, or after fields if you prefer the opposite. Pick
+one rule and defend it.
+</Challenge>
+
+<Callout type="hint">
+In `Expr::Get`, when the object is an instance and no field matches, check for
+the reserved name and return `Value::String(Rc::from(instance.borrow().class.name.clone()))`.
+Ordering against fields is the design decision.
+</Callout>
+
+<Summary>
+Classes are values, instances own fields, and dot syntax reads and writes those
+fields. Methods are parsed and stored on the class but are not callable yet. The
+checkpoint **interp-ch-18-classes** creates objects and prints them. Next,
+methods and `this` bind behaviour to an instance.
+</Summary>
