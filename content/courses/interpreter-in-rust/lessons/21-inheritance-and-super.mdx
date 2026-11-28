@@ -1,0 +1,292 @@
+---
+title: Inheritance and super
+module: classes
+order: 21
+estMinutes: 45
+checkpoint: interp-ch-21-inheritance
+objectives:
+  - Declare a subclass with `<`
+  - Inherit and override methods
+  - Call a superclass method explicitly with `super`
+---
+
+The last language feature: a class can build on another. Inheritance lets a
+subclass reuse methods, override the ones it wants to change, and call the
+original with `super`.
+
+This is deliberately **single** inheritance. One parent is enough to teach
+method resolution, and multiple inheritance would add a diamond problem without
+adding a new interpreter idea.
+
+<Why>
+Inheritance is a lookup rule: find a method on the instance's class; if it is not
+there, ask the superclass; repeat. `super` is the same lookup but starts at the
+parent, and it needs `this` so the found method still runs against the original
+instance. The interpreter represents that by defining `super` in an environment
+around the subclass's methods.
+</Why>
+
+## Parsing the superclass
+
+The superclass clause is parsed as a variable expression with an id, so it can
+be resolved and evaluated like any other name. At runtime it must be a class;
+anything else is an error.
+
+```rust title="src/parser.rs"
+        let superclass = if self.matches(&[TokenKind::Less]) {
+            let superclass_name =
+                self.consume(TokenKind::Identifier, "expect superclass name")?;
+            Some(Expr::Variable {
+                name: superclass_name,
+                id: self.fresh_id(),
+            })
+        } else {
+            None
+        };
+```
+
+`super` is a primary expression that requires a method name:
+
+```rust title="src/parser.rs"
+        if self.matches(&[TokenKind::Super]) {
+            let keyword = self.previous();
+            self.consume(TokenKind::Dot, "expect '.' after 'super'")?;
+            let method =
+                self.consume(TokenKind::Identifier, "expect superclass method name")?;
+            let id = self.fresh_id();
+            return Ok(Expr::Super {
+                keyword,
+                method,
+                id,
+            });
+        }
+```
+
+`super` is not a value on its own; `super.method` is. That restriction is
+enforced by the grammar.
+
+## Building the class with a parent
+
+```rust title="src/interpreter.rs"
+            Stmt::Class {
+                name,
+                superclass,
+                methods,
+            } => {
+                let superclass = match superclass {
+                    Some(expr) => match self.evaluate(expr)? {
+                        Value::Class(class) => Some(class),
+                        _ => {
+                            return Err(self.runtime_error(name, "superclass must be a class"));
+                        }
+                    },
+                    None => None,
+                };
+
+                let previous = self.environment.clone();
+                if let Some(superclass) = &superclass {
+                    let with_super = Environment::new(Some(previous.clone()));
+                    with_super
+                        .borrow_mut()
+                        .define("super", Value::Class(superclass.clone()));
+                    self.environment = with_super;
+                }
+
+                let mut method_map = HashMap::new();
+                for method in methods {
+                    let function = LoxFunction {
+                        declaration: method.clone(),
+                        closure: self.environment.clone(),
+                        is_initializer: method.name.lexeme == "init",
+                    };
+                    method_map.insert(method.name.lexeme.clone(), Rc::new(function));
+                }
+
+                self.environment = previous.clone();
+
+                let class = Rc::new(LoxClass {
+                    name: name.lexeme.clone(),
+                    superclass,
+                    methods: method_map,
+                });
+                previous
+                    .borrow_mut()
+                    .define(&name.lexeme, Value::Class(class));
+                Ok(Flow::Normal)
+            }
+```
+
+The subtle part is the temporary `with_super` environment. Methods are created
+while `self.environment` points at it, so every method closure can find `super`
+one link out. After the methods are built, the interpreter restores the previous
+environment and defines the class there.
+
+<Callout type="gotcha">
+Restoring `self.environment` before defining the class is not optional. The class
+name belongs in the enclosing scope, not in the `super` scope. If you define it
+inside `with_super`, the name disappears when the scope is dropped and the class
+becomes unreachable.
+</Callout>
+
+## Finding and calling a superclass method
+
+```rust title="src/interpreter.rs"
+            Expr::Super {
+                keyword,
+                method,
+                id,
+            } => {
+                let distance = self.locals.get(id).copied();
+                let (superclass, instance) = match distance {
+                    Some(distance) => (
+                        self.environment.borrow().get_at(distance, "super"),
+                        self.environment.borrow().get_at(distance - 1, "this"),
+                    ),
+                    None => (None, None),
+                };
+
+                match (superclass, instance) {
+                    (Some(Value::Class(superclass)), Some(Value::Instance(instance))) => {
+                        match superclass.find_method(&method.lexeme) {
+                            Some(found) => Ok(Value::Function(Rc::new(found.bind(&instance)))),
+                            None => Err(self.runtime_error(
+                                method,
+                                format!("undefined property '{}'", method.lexeme),
+                            )),
+                        }
+                    }
+                    _ => Err(self.runtime_error(keyword, "cannot use 'super' outside a class")),
+                }
+            }
+```
+
+Two distances matter. The resolver pushes a `super` scope and then a `this`
+scope, so `super` is one link farther than `this`. The code fetches `super` at
+`distance` and `this` at `distance - 1`, then binds the found method to the
+instance. That binding is what makes `super.method()` still see the subclass
+instance when the method body uses `this`.
+
+The method lookup itself walks the chain:
+
+```text
+instance.class.find_method(name)
+  → own methods
+  → superclass.find_method(name)
+  → ...
+```
+
+An override simply wins because the subclass's map is checked first.
+
+<Diagram
+  code={`flowchart TD
+  Instance[Dog instance] --> Dog[Dog methods]
+  Dog --> Animal[Animal methods]
+  Animal --> Object[no superclass]
+  Super["super.speak()"] --> Animal`}
+  caption="Normal calls start at the instance's class; super starts one level up."
+/>
+
+## The demo
+
+```text
+class Animal {
+  speak() {
+    return "...";
+  }
+}
+
+class Dog < Animal {
+  speak() {
+    return "Woof";
+  }
+}
+
+class Puppy < Dog {}
+
+print Animal().speak();  // ...
+print Dog().speak();     // Woof
+print Puppy().speak();   // Woof
+```
+
+`Puppy` inherits `Dog`'s override, which inherits the idea from `Animal`. The
+chain resolves from the instance's class outward.
+
+## Tests
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn inherits_methods() {
+        let source = r#"
+class Animal { speak() { return "..."; } }
+class Dog < Animal {}
+print Dog().speak();
+"#;
+        assert_eq!(run(source).unwrap(), "...\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn overrides_methods() {
+        let source = r#"
+class Animal { speak() { return "..."; } }
+class Dog < Animal { speak() { return "Woof"; } }
+print Dog().speak();
+"#;
+        assert_eq!(run(source).unwrap(), "Woof\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn super_calls_the_parent_method() {
+        let source = r#"
+class A { method() { return "A"; } }
+class B < A {
+  method() { return super.method() + "B"; }
+}
+print B().method();
+"#;
+        assert_eq!(run(source).unwrap(), "AB\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn subclasses_inherit_initializers() {
+        let source = r#"
+class A { init(x) { this.x = x; } }
+class B < A {}
+print B(3).x;
+"#;
+        assert_eq!(run(source).unwrap(), "3\n");
+    }
+```
+
+<Callout type="worth-knowing">
+`super` is statically resolved: the resolver records the distance to the
+superclass scope. The interpreter does not search for a `super` variable by name
+at runtime; it follows the known number of links. That is the same optimization
+the resolver applied to ordinary variables.
+</Callout>
+
+<Challenge>
+Give a subclass an initializer that calls `super.init(x)` and then sets an extra
+field. Before coding, predict where `this` is defined for the superclass
+initializer and why the subclass instance is the one that gets mutated.
+</Challenge>
+
+<Callout type="hint">
+`super.init(x)` binds the parent initializer to the same instance (`this`), so
+the parent's `init` mutates the subclass instance. The nested call's parameter
+environment encloses the bound parent function, which encloses the subclass's
+`super` scope.
+</Callout>
+
+<Summary>
+Inheritance is a method-resolution chain: own methods first, then the superclass.
+`super` starts that lookup one level up while keeping `this` bound to the original
+instance. Initializers are inherited automatically. The checkpoint
+**interp-ch-21-inheritance** prints the full Animal/Dog/Puppy demo. Next, the
+final polish: error paths, examples, and the golden suite.
+</Summary>
