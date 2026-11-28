@@ -4,25 +4,45 @@ use crate::ast::{Expr, Literal, Stmt};
 use crate::environment::{EnvRef, Environment};
 use crate::error::LoxError;
 use crate::token::{Token, TokenKind};
-use crate::value::{Value, values_equal};
+use crate::value::{LoxFunction, NativeFunction, Value, values_equal};
+
+/// How a statement finished. `Return` unwinds until a function body catches it.
+enum Flow {
+    Normal,
+    Return(Value),
+}
 
 /// Walks the AST and produces values.
 pub struct Interpreter {
+    globals: EnvRef,
     environment: EnvRef,
     output: String,
 }
 
 impl Interpreter {
     pub fn new() -> Self {
+        let globals = Environment::new(None);
+        globals.borrow_mut().define(
+            "clock",
+            Value::Native(Rc::new(NativeFunction {
+                name: "clock",
+                arity: 0,
+                function: clock,
+            })),
+        );
+
         Self {
-            environment: Environment::new(None),
+            environment: globals.clone(),
+            globals,
             output: String::new(),
         }
     }
 
     pub fn interpret(&mut self, statements: &[Stmt]) -> Result<(), LoxError> {
         for statement in statements {
-            self.execute(statement)?;
+            if let Flow::Return(_) = self.execute(statement)? {
+                return Err(self.runtime_error_at(0, "cannot return from top level"));
+            }
         }
         Ok(())
     }
@@ -31,23 +51,38 @@ impl Interpreter {
         self.output
     }
 
-    fn execute(&mut self, statement: &Stmt) -> Result<(), LoxError> {
+    fn execute(&mut self, statement: &Stmt) -> Result<Flow, LoxError> {
         match statement {
             Stmt::Expression(expr) => {
                 self.evaluate(expr)?;
+                Ok(Flow::Normal)
             }
             Stmt::Print(expr) => {
                 let value = self.evaluate(expr)?;
                 self.output.push_str(&format!("{value}\n"));
+                Ok(Flow::Normal)
             }
             Stmt::Block(statements) => {
                 let previous = self.environment.clone();
                 self.environment = Environment::new(Some(previous.clone()));
-                let result = statements
-                    .iter()
-                    .try_for_each(|statement| self.execute(statement));
+
+                let mut flow = Flow::Normal;
+                for statement in statements {
+                    match self.execute(statement) {
+                        Ok(Flow::Normal) => {}
+                        Ok(returned @ Flow::Return(_)) => {
+                            flow = returned;
+                            break;
+                        }
+                        Err(error) => {
+                            self.environment = previous;
+                            return Err(error);
+                        }
+                    }
+                }
+
                 self.environment = previous;
-                result?;
+                Ok(flow)
             }
             Stmt::Var { name, initializer } => {
                 let value = match initializer {
@@ -55,6 +90,7 @@ impl Interpreter {
                     None => Value::Nil,
                 };
                 self.environment.borrow_mut().define(&name.lexeme, value);
+                Ok(Flow::Normal)
             }
             Stmt::If {
                 condition,
@@ -62,21 +98,44 @@ impl Interpreter {
                 else_branch,
             } => {
                 if self.evaluate(condition)?.is_truthy() {
-                    self.execute(then_branch)?;
+                    self.execute(then_branch)
                 } else if let Some(else_branch) = else_branch {
-                    self.execute(else_branch)?;
+                    self.execute(else_branch)
+                } else {
+                    Ok(Flow::Normal)
                 }
             }
             Stmt::While { condition, body } => {
                 while self.evaluate(condition)?.is_truthy() {
-                    self.execute(body)?;
+                    if let Flow::Return(value) = self.execute(body)? {
+                        return Ok(Flow::Return(value));
+                    }
                 }
+                Ok(Flow::Normal)
             }
-            Stmt::Function(_) | Stmt::Return { .. } | Stmt::Class { .. } => {
-                return Err(self.runtime_error_at(0, "this statement is not available yet"));
+            Stmt::Function(declaration) => {
+                let function = LoxFunction {
+                    declaration: declaration.clone(),
+                    closure: self.globals.clone(),
+                    is_initializer: false,
+                };
+                self.environment.borrow_mut().define(
+                    &declaration.name.lexeme,
+                    Value::Function(Rc::new(function)),
+                );
+                Ok(Flow::Normal)
+            }
+            Stmt::Return { value, .. } => {
+                let value = match value {
+                    Some(expr) => self.evaluate(expr)?,
+                    None => Value::Nil,
+                };
+                Ok(Flow::Return(value))
+            }
+            Stmt::Class { .. } => {
+                Err(self.runtime_error_at(0, "classes are not available yet"))
             }
         }
-        Ok(())
     }
 
     fn evaluate(&mut self, expr: &Expr) -> Result<Value, LoxError> {
@@ -150,8 +209,17 @@ impl Interpreter {
                     self.evaluate(right)
                 }
             }
-            Expr::Call { paren, .. } => {
-                Err(self.runtime_error(paren, "can only call functions and classes"))
+            Expr::Call {
+                callee,
+                paren,
+                arguments,
+            } => {
+                let callee = self.evaluate(callee)?;
+                let mut values = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    values.push(self.evaluate(argument)?);
+                }
+                self.call_value(callee, paren, values)
             }
             Expr::Get { name, .. } => {
                 Err(self.runtime_error(name, "only instances have properties"))
@@ -211,6 +279,66 @@ impl Interpreter {
         }
     }
 
+    fn call_value(
+        &mut self,
+        callee: Value,
+        paren: &Token,
+        arguments: Vec<Value>,
+    ) -> Result<Value, LoxError> {
+        match callee {
+            Value::Function(function) => self.call_function(&function, paren, arguments),
+            Value::Native(native) => {
+                if arguments.len() != native.arity {
+                    return Err(self.arity_error(paren, native.arity, arguments.len()));
+                }
+                (native.function)(&arguments).map_err(|message| self.runtime_error(paren, message))
+            }
+            _ => Err(self.runtime_error(paren, "can only call functions and classes")),
+        }
+    }
+
+    fn call_function(
+        &mut self,
+        function: &Rc<LoxFunction>,
+        paren: &Token,
+        arguments: Vec<Value>,
+    ) -> Result<Value, LoxError> {
+        let arity = function.declaration.params.len();
+        if arguments.len() != arity {
+            return Err(self.arity_error(paren, arity, arguments.len()));
+        }
+
+        let environment = Environment::new(Some(function.closure.clone()));
+        for (param, argument) in function.declaration.params.iter().zip(arguments) {
+            environment.borrow_mut().define(&param.lexeme, argument);
+        }
+
+        let previous = self.environment.clone();
+        self.environment = environment;
+
+        let mut result = Ok(Value::Nil);
+        for statement in &function.declaration.body {
+            match self.execute(statement) {
+                Ok(Flow::Normal) => {}
+                Ok(Flow::Return(value)) => {
+                    result = Ok(value);
+                    break;
+                }
+                Err(error) => {
+                    result = Err(error);
+                    break;
+                }
+            }
+        }
+
+        self.environment = previous;
+        result
+    }
+
+    fn arity_error(&self, token: &Token, expected: usize, got: usize) -> LoxError {
+        self.runtime_error(token, format!("expected {expected} arguments but got {got}"))
+    }
+
     fn runtime_error(&self, token: &Token, message: impl Into<String>) -> LoxError {
         self.runtime_error_at(token.line, message)
     }
@@ -221,6 +349,14 @@ impl Interpreter {
             message: message.into(),
         }
     }
+}
+
+fn clock(_: &[Value]) -> Result<Value, String> {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs_f64())
+        .unwrap_or(0.0);
+    Ok(Value::Number(seconds))
 }
 
 #[cfg(test)]
@@ -245,7 +381,10 @@ mod tests {
 
     #[test]
     fn evaluates_strings_and_concatenation() {
-        assert_eq!(run("print \"hello\" + \", world\";").unwrap(), "hello, world\n");
+        assert_eq!(
+            run("print \"hello\" + \", world\";").unwrap(),
+            "hello, world\n"
+        );
     }
 
     #[test]
@@ -280,10 +419,7 @@ mod tests {
 
     #[test]
     fn assigns_existing_variables() {
-        assert_eq!(
-            run("var a = 1; a = a + 1; print a;").unwrap(),
-            "2\n"
-        );
+        assert_eq!(run("var a = 1; a = a + 1; print a;").unwrap(), "2\n");
     }
 
     #[test]
@@ -361,5 +497,49 @@ print sum;
     #[test]
     fn zero_is_truthy() {
         assert_eq!(run("if (0) print \"truthy\";").unwrap(), "truthy\n");
+    }
+
+    #[test]
+    fn calls_functions() {
+        assert_eq!(
+            run("fun add(a, b) { return a + b; } print add(1, 2);").unwrap(),
+            "3\n"
+        );
+    }
+
+    #[test]
+    fn recursion_works() {
+        let source = r#"
+fun fib(n) {
+  if (n < 2) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+print fib(10);
+"#;
+        assert_eq!(run(source).unwrap(), "55\n");
+    }
+
+    #[test]
+    fn return_without_a_value_is_nil() {
+        assert_eq!(run("fun f() { return; } print f();").unwrap(), "nil\n");
+    }
+
+    #[test]
+    fn native_clock_returns_a_number() {
+        assert_eq!(run("print clock() > 0;").unwrap(), "true\n");
+    }
+
+    #[test]
+    fn reports_arity_errors() {
+        let error = run("fun f(a) {} f(1, 2);").unwrap_err();
+        assert!(error.to_string().contains("expected 1 arguments but got 2"));
+    }
+
+    #[test]
+    fn functions_are_values() {
+        assert_eq!(
+            run("fun f() { return 1; } var g = f; print g();").unwrap(),
+            "1\n"
+        );
     }
 }

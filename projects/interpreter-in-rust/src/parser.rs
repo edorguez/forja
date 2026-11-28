@@ -1,4 +1,6 @@
-use crate::ast::{Expr, Literal, Stmt};
+use std::rc::Rc;
+
+use crate::ast::{Expr, FunctionDecl, Literal, Stmt};
 use crate::error::LoxError;
 use crate::token::{Token, TokenKind};
 
@@ -36,10 +38,43 @@ impl Parser {
     }
 
     fn declaration(&mut self) -> Result<Stmt, LoxError> {
+        if self.matches(&[TokenKind::Fun]) {
+            return self.function("function");
+        }
         if self.matches(&[TokenKind::Var]) {
             return self.var_declaration();
         }
         self.statement()
+    }
+
+    fn function(&mut self, kind: &str) -> Result<Stmt, LoxError> {
+        let name = self.consume(TokenKind::Identifier, &format!("expect {kind} name"))?;
+        self.consume(
+            TokenKind::LeftParen,
+            &format!("expect '(' after {kind} name"),
+        )?;
+
+        let mut params = Vec::new();
+        if !self.check(TokenKind::RightParen) {
+            loop {
+                if params.len() >= 255 {
+                    return Err(self.error(&self.peek(), "can't have more than 255 parameters"));
+                }
+                params.push(self.consume(TokenKind::Identifier, "expect parameter name")?);
+                if !self.matches(&[TokenKind::Comma]) {
+                    break;
+                }
+            }
+        }
+
+        self.consume(TokenKind::RightParen, "expect ')' after parameters")?;
+        self.consume(
+            TokenKind::LeftBrace,
+            &format!("expect '{{' before {kind} body"),
+        )?;
+        let body = self.block_body()?;
+
+        Ok(Stmt::Function(Rc::new(FunctionDecl { name, params, body })))
     }
 
     fn statement(&mut self) -> Result<Stmt, LoxError> {
@@ -48,6 +83,9 @@ impl Parser {
         }
         if self.matches(&[TokenKind::If]) {
             return self.if_statement();
+        }
+        if self.matches(&[TokenKind::Return]) {
+            return self.return_statement();
         }
         if self.matches(&[TokenKind::Print]) {
             return self.print_statement();
@@ -137,12 +175,16 @@ impl Parser {
     }
 
     fn block(&mut self) -> Result<Stmt, LoxError> {
+        Ok(Stmt::Block(self.block_body()?))
+    }
+
+    fn block_body(&mut self) -> Result<Vec<Stmt>, LoxError> {
         let mut statements = Vec::new();
         while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
             statements.push(self.declaration()?);
         }
         self.consume(TokenKind::RightBrace, "expect '}' after block")?;
-        Ok(Stmt::Block(statements))
+        Ok(statements)
     }
 
     fn var_declaration(&mut self) -> Result<Stmt, LoxError> {
@@ -163,6 +205,17 @@ impl Parser {
         let value = self.expression()?;
         self.consume(TokenKind::Semicolon, "expect ';' after value")?;
         Ok(Stmt::Print(value))
+    }
+
+    fn return_statement(&mut self) -> Result<Stmt, LoxError> {
+        let keyword = self.previous();
+        let value = if !self.check(TokenKind::Semicolon) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        self.consume(TokenKind::Semicolon, "expect ';' after return value")?;
+        Ok(Stmt::Return { keyword, value })
     }
 
     fn expression_statement(&mut self) -> Result<Stmt, LoxError> {
@@ -307,7 +360,37 @@ impl Parser {
             });
         }
 
-        self.primary()
+        self.call()
+    }
+
+    fn call(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.primary()?;
+
+        while self.matches(&[TokenKind::LeftParen]) {
+            expr = self.finish_call(expr)?;
+        }
+
+        Ok(expr)
+    }
+
+    fn finish_call(&mut self, callee: Expr) -> Result<Expr, LoxError> {
+        let mut arguments = Vec::new();
+
+        if !self.check(TokenKind::RightParen) {
+            loop {
+                arguments.push(self.expression()?);
+                if !self.matches(&[TokenKind::Comma]) {
+                    break;
+                }
+            }
+        }
+
+        let paren = self.consume(TokenKind::RightParen, "expect ')' after arguments")?;
+        Ok(Expr::Call {
+            callee: Box::new(callee),
+            paren,
+            arguments,
+        })
     }
 
     fn primary(&mut self) -> Result<Expr, LoxError> {
@@ -594,5 +677,23 @@ mod tests {
     fn logical_operators_bind_looser_than_equality() {
         let statements = parse_program("a = true or false;");
         assert_eq!(statements[0].to_sexpr(), "(= a (or true false))");
+    }
+
+    #[test]
+    fn parses_function_declarations() {
+        let statements = parse_program("fun add(a, b) { return a + b; }");
+        assert_eq!(statements[0].to_sexpr(), "(fun add (a b) (return (+ a b)))");
+    }
+
+    #[test]
+    fn parses_calls_with_arguments() {
+        let statements = parse_program("print add(1, 2);");
+        assert_eq!(statements[0].to_sexpr(), "(print (call add 1 2))");
+    }
+
+    #[test]
+    fn parses_return_without_a_value() {
+        let statements = parse_program("fun f() { return; }");
+        assert_eq!(statements[0].to_sexpr(), "(fun f () (return))");
     }
 }
