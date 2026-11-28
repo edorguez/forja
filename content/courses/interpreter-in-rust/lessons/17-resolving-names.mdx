@@ -1,0 +1,302 @@
+---
+title: Resolving Names
+module: evaluating
+order: 17
+estMinutes: 40
+checkpoint: interp-ch-17-resolver
+objectives:
+  - Walk the AST before execution to compute lexical depths
+  - Catch duplicate declarations and self-references before runtime
+  - Look up locals by distance instead of walking environments by name
+---
+
+Environments work, but name lookup is late and dynamic: at runtime the
+interpreter walks outward through maps looking for a string. That is slower than
+it needs to be, and it can bind a name to a declaration that appears **after**
+the function was written.
+
+This lesson adds a **resolver**: a static pass that walks the AST, tracks scopes,
+and records how many hops each variable is from its use. The interpreter then
+looks up locals by distance.
+
+<Why>
+Lexical scoping is a promise about source text, not about execution order. A
+function should see the binding that was visible where it was written. Runtime
+lookup can accidentally see a later declaration in the same scope. Resolving
+before execution makes the promise true, catches errors earlier, and turns name
+lookup into an integer offset.
+</Why>
+
+<Callout type="definition">
+**Static resolution** is an analysis pass that runs before execution. It does not
+evaluate anything; it reads the tree and records facts — here, the lexical
+distance between a variable use and its declaration.
+</Callout>
+
+## The motivating bug
+
+```text
+var a = "global";
+{
+  fun showA() { print a; }
+  showA();
+  var a = "block";
+  showA();
+}
+```
+
+Without a resolver, `showA` captures the block environment. By the time the
+second call runs, `var a = "block"` has added `a` to that same environment, so
+**both** calls can print `block`. With a resolver, `a` in `showA` is resolved to
+the global before the block-local `a` exists, so both calls print `global`.
+
+That difference is the whole point of the lesson.
+
+## The resolver state
+
+```rust title="src/resolver.rs"
+/// Computes lexical depths for every name-bearing expression. The interpreter
+/// uses those depths instead of walking environments by name at runtime.
+pub struct Resolver {
+    scopes: Vec<HashMap<String, bool>>,
+    locals: HashMap<usize, usize>,
+    current_function: FunctionType,
+    current_class: ClassType,
+}
+```
+
+- `scopes` is a stack of maps, innermost last.
+- `locals` maps an expression id to a distance.
+- `current_function` and `current_class` gate `return`, `this`, and `super`.
+
+```rust title="src/resolver.rs"
+    pub fn resolve(mut self, statements: &[Stmt]) -> Result<HashMap<usize, usize>, LoxError> {
+        for statement in statements {
+            self.resolve_stmt(statement)?;
+        }
+        Ok(self.locals)
+    }
+```
+
+The result is the depth table the interpreter consumes. Resolution stops at the
+first error, matching the parser's first-error policy.
+
+## Declaring and defining
+
+```rust title="src/resolver.rs"
+    fn declare(&mut self, name: &Token) -> Result<(), LoxError> {
+        if let Some(scope) = self.scopes.last_mut() {
+            if scope.contains_key(&name.lexeme) {
+                return Err(self.error(name, "already a variable with this name in this scope"));
+            }
+            scope.insert(name.lexeme.clone(), false);
+        }
+        Ok(())
+    }
+
+    fn define(&mut self, name: &Token) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.lexeme.clone(), true);
+        }
+    }
+```
+
+Declaration inserts the name with `false` ("declared but not ready"). Definition
+flips it to `true` after the initializer is resolved. The gap between the two is
+what catches `var a = a;` inside a local scope: the initializer sees `a` as
+declared-but-not-ready and reports an error.
+
+<Callout type="gotcha">
+The resolver only tracks local scopes. Globals are not in `scopes`, so a global
+lookup has no entry in `locals` and the interpreter falls back to `globals`. That
+is intentional: globals are late-bound by design, and their names live for the
+whole program.
+</Callout>
+
+## Computing a distance
+
+```rust title="src/resolver.rs"
+    fn resolve_local(&mut self, name: &Token, id: usize) {
+        for (distance, scope) in self.scopes.iter().rev().enumerate() {
+            if scope.contains_key(&name.lexeme) {
+                self.locals.insert(id, distance);
+                return;
+            }
+        }
+    }
+```
+
+Iterating `.rev()` makes the innermost scope distance 0. A variable in the
+current function's parameters is distance 0; a variable in the enclosing function
+is distance 1, and so on. If no scope contains the name, nothing is recorded and
+the interpreter treats it as global.
+
+## Resolving statements
+
+```rust title="src/resolver.rs"
+            Stmt::Var { name, initializer } => {
+                self.declare(name)?;
+                if let Some(initializer) = initializer {
+                    self.resolve_expr(initializer)?;
+                }
+                self.define(name);
+                Ok(())
+            }
+            Stmt::Block(statements) => {
+                self.begin_scope();
+                let result = statements
+                    .iter()
+                    .try_for_each(|statement| self.resolve_stmt(statement));
+                self.end_scope();
+                result
+            }
+```
+
+Blocks push a scope and pop it even on error. `var` declares before resolving
+its initializer, which is what makes self-reference detectable.
+
+Function declarations declare the name, define it, then resolve the body with a
+fresh scope for parameters. Returns are checked against `current_function`:
+
+```text
+can't return from top-level code
+```
+
+That error is now caught before the interpreter runs a single statement.
+
+<Diagram
+  code={`flowchart TD
+  Global[program] --> Block[block scope]
+  Block --> Function[function params scope]
+  Function --> Use["a at distance 1"]
+  Use --> Table["locals: id → 1"]`}
+  caption="Resolution records a distance for each id; execution uses the number."
+/>
+
+## The interpreter uses the table
+
+```rust title="src/interpreter.rs"
+pub struct Interpreter {
+    globals: EnvRef,
+    environment: EnvRef,
+    locals: HashMap<usize, usize>,
+    output: String,
+}
+```
+
+`with_locals` installs the clock and stores the table. Reads and writes choose
+between a resolved distance and the global environment:
+
+```rust title="src/interpreter.rs"
+            Expr::Variable { name, id } => {
+                let found = match self.locals.get(id).copied() {
+                    Some(distance) => self.environment.borrow().get_at(distance, &name.lexeme),
+                    None => self.globals.borrow().get(&name.lexeme),
+                };
+                match found {
+                    Some(value) => Ok(value),
+                    None => Err(self.runtime_error(
+                        name,
+                        format!("undefined variable '{}'", name.lexeme),
+                    )),
+                }
+            }
+```
+
+Assignment mirrors it with `assign_at`:
+
+```rust title="src/interpreter.rs"
+            Expr::Assign { name, value, id } => {
+                let value = self.evaluate(value)?;
+                let assigned = match self.locals.get(id).copied() {
+                    Some(distance) => {
+                        self.environment
+                            .borrow_mut()
+                            .assign_at(distance, &name.lexeme, value.clone());
+                        true
+                    }
+                    None => self.globals.borrow_mut().assign(&name.lexeme, value.clone()),
+                };
+                if assigned {
+                    Ok(value)
+                } else {
+                    Err(self.runtime_error(
+                        name,
+                        format!("undefined variable '{}'", name.lexeme),
+                    ))
+                }
+            }
+```
+
+The pipeline resolves before interpreting:
+
+```rust title="src/lib.rs"
+    let locals = Resolver::new().resolve(&statements)?;
+    let mut interpreter = Interpreter::with_locals(locals);
+```
+
+## Tests
+
+The resolver's own tests cover the errors it exists to catch:
+
+```rust title="src/resolver.rs"
+    #[test]
+    fn rejects_duplicate_local_declarations() {
+        let error = resolve("{ var a = 1; var a = 2; }").unwrap_err();
+        assert!(error.to_string().contains("already a variable"));
+    }
+```
+
+```rust title="src/resolver.rs"
+    #[test]
+    fn rejects_self_reference_in_an_initializer() {
+        let error = resolve("{ var a = a; }").unwrap_err();
+        assert!(error.to_string().contains("its own initializer"));
+    }
+```
+
+The interpreter test proves early binding:
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn resolves_variables_lexically() {
+        let source = r#"
+var a = "global";
+{
+  fun showA() { print a; }
+  showA();
+  var a = "block";
+  showA();
+}
+"#;
+        assert_eq!(run(source).unwrap(), "global\nglobal\n");
+    }
+```
+
+<Callout type="worth-knowing">
+This is the difference between a tree-walk interpreter with and without static
+analysis. Crafting Interpreters adds the resolver after functions for the same
+reason: closures make the late-binding bug observable, and resolution fixes it
+before classes add `this` and `super`.
+</Callout>
+
+<Challenge>
+Make the resolver collect **all** errors instead of stopping at the first. Change
+its return type to return a `Vec<LoxError>` (or a result with a vector), then make
+the CLI print every error before exiting. Before coding, decide how the
+interpreter should behave when resolution fails: it should not run at all.
+</Challenge>
+
+<Callout type="hint">
+Keep resolving after an error, but push the error and continue. The `Result`
+boundary moves from each method to the top-level `resolve` call. The pipeline
+then prints the vector and returns a single failure to the caller.
+</Callout>
+
+<Summary>
+The resolver computes lexical distances, rejects duplicate and self-referential
+locals, and catches top-level returns before execution. The interpreter now uses
+`get_at`/`assign_at` for locals and falls back to globals otherwise. The
+checkpoint **interp-ch-17-resolver** proves early binding. Next, objects: classes
+and instances.
+</Summary>
