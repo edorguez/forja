@@ -72,6 +72,14 @@ export function CoursePage() {
 
         <div className={styles.layout}>
           <section className={styles.modules} aria-label="Course modules">
+            {bundle.intro ? (
+              <Link to={`/courses/${course.slug}/intro`} className={styles.docCard}>
+                <span className={styles.docEyebrow}>Start here</span>
+                <strong>Introduction</strong>
+                <span>What you are building, why it matters, and how this course works.</span>
+              </Link>
+            ) : null}
+
             {groups.map((group, index) => (
               <article key={group.module.slug} className={styles.module}>
                 <header className={styles.moduleHead}>
@@ -114,6 +122,14 @@ export function CoursePage() {
                 )}
               </article>
             ))}
+
+            {bundle.conclusion ? (
+              <Link to={`/courses/${course.slug}/conclusion`} className={styles.docCard}>
+                <span className={styles.docEyebrow}>Finish</span>
+                <strong>Conclusion & next steps</strong>
+                <span>What you learned, the interesting design choices, and what to build next.</span>
+              </Link>
+            ) : null}
           </section>
 
           <aside className={styles.aside}>

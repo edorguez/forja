@@ -11,18 +11,30 @@ import {
 export type LessonEntry = {
   slug: string;
   frontmatter: LessonFrontmatter;
+  /** Present only during static prerendering, where the body is eager. */
+  component?: ComponentType;
+  load: () => Promise<ComponentType>;
+};
+
+export type DocEntry = {
+  /** Present only during static prerendering, where the body is eager. */
+  component?: ComponentType;
   load: () => Promise<ComponentType>;
 };
 
 export type CourseBundle = {
   course: Course;
   lessons: LessonEntry[];
+  intro?: DocEntry;
+  conclusion?: DocEntry;
   isDraft: boolean;
   totalMinutes: number;
 };
 
 const COURSE_PATH = /^\/content\/courses\/([^/]+)\/course\.json$/;
 const LESSON_PATH = /^\/content\/courses\/([^/]+)\/lessons\/([^/]+)\.mdx$/;
+const INTRO_PATH = /^\/content\/courses\/([^/]+)\/intro\.mdx$/;
+const CONCLUSION_PATH = /^\/content\/courses\/([^/]+)\/conclusion\.mdx$/;
 
 const courseFiles = import.meta.glob<unknown>("/content/courses/*/course.json", {
   eager: true,
@@ -34,14 +46,36 @@ const lessonComponentFiles = import.meta.glob<ComponentType>(
   { import: "default" },
 );
 
+const introComponentFiles = import.meta.glob<ComponentType>("/content/courses/*/intro.mdx", {
+  import: "default",
+});
+
+const conclusionComponentFiles = import.meta.glob<ComponentType>(
+  "/content/courses/*/conclusion.mdx",
+  { import: "default" },
+);
+
 function describeIssues(error: { issues: ReadonlyArray<{ path: PropertyKey[]; message: string }> }) {
   return error.issues
     .map((issue) => `${issue.path.map(String).join(".") || "(root)"}: ${issue.message}`)
     .join("\n");
 }
 
+function docLoaders(
+  files: Record<string, () => Promise<ComponentType>>,
+): Map<string, () => Promise<ComponentType>> {
+  const loaders = new Map<string, () => Promise<ComponentType>>();
+  for (const [path, load] of Object.entries(files)) {
+    const match = INTRO_PATH.exec(path) ?? CONCLUSION_PATH.exec(path);
+    if (match) loaders.set(match[1], load);
+  }
+  return loaders;
+}
+
 function buildBundles(): CourseBundle[] {
   const pending = new Map<string, { course: Course; lessons: LessonEntry[] }>();
+  const intros = docLoaders(introComponentFiles);
+  const conclusions = docLoaders(conclusionComponentFiles);
 
   for (const [path, raw] of Object.entries(courseFiles)) {
     const match = COURSE_PATH.exec(path);
@@ -103,6 +137,10 @@ function buildBundles(): CourseBundle[] {
       return {
         course,
         lessons,
+        intro: intros.has(course.slug) ? { load: intros.get(course.slug)! } : undefined,
+        conclusion: conclusions.has(course.slug)
+          ? { load: conclusions.get(course.slug)! }
+          : undefined,
         isDraft: lessons.some((lesson) => lesson.frontmatter.draft === true),
         totalMinutes: lessons.reduce((sum, lesson) => sum + lesson.frontmatter.estMinutes, 0),
       };
@@ -118,6 +156,40 @@ export function getCourses(): CourseBundle[] {
 
 export function getCourse(slug: string): CourseBundle | undefined {
   return courses.find((bundle) => bundle.course.slug === slug);
+}
+
+/**
+ * Called only by the prerender entry. Eager components are attached to the
+ * bundles so `renderToString` can render lesson bodies synchronously.
+ */
+export function attachSsrComponents(
+  lessonComponents: Record<string, ComponentType>,
+  introComponents: Record<string, ComponentType>,
+  conclusionComponents: Record<string, ComponentType>,
+): void {
+  for (const [path, component] of Object.entries(lessonComponents)) {
+    const match = LESSON_PATH.exec(path);
+    if (!match) continue;
+    const bundle = getCourse(match[1]);
+    if (!bundle) continue;
+    const slug = match[2].replace(/^\d+-/, "");
+    const lesson = bundle.lessons.find((entry) => entry.slug === slug);
+    if (lesson) lesson.component = component;
+  }
+
+  for (const [path, component] of Object.entries(introComponents)) {
+    const match = INTRO_PATH.exec(path);
+    if (!match) continue;
+    const bundle = getCourse(match[1]);
+    if (bundle?.intro) bundle.intro.component = component;
+  }
+
+  for (const [path, component] of Object.entries(conclusionComponents)) {
+    const match = CONCLUSION_PATH.exec(path);
+    if (!match) continue;
+    const bundle = getCourse(match[1]);
+    if (bundle?.conclusion) bundle.conclusion.component = component;
+  }
 }
 
 export function getLesson(courseSlug: string, lessonSlug: string) {

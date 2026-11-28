@@ -1,0 +1,136 @@
+You built a language.
+
+Not a sketch of one: a complete pipeline with a scanner, a recursive-descent
+parser, a resolver, a tree-walk evaluator, lexical environments, closures,
+classes, inheritance, a REPL, and a tested error story. All 22 checkpoints
+compile and pass their tests, and the golden suite runs the real binary.
+
+This page is the close of the course: what you learned, the choices worth
+remembering, and where to go next.
+
+## What you learned
+
+**Scanning (lessons 1–6).** You turned source text into tokens: one pass, one
+character of lookahead, maximal munch for identifiers, literals, both comment
+forms, and line-accurate errors. The scanner knows characters so the parser never
+has to.
+
+**Parsing (lessons 7–11).** You modeled the AST with recursive enums and `Box`,
+encoded precedence as a call ladder, used loops for left associativity,
+implemented statements and blocks, and guarded assignment targets. The
+S-expression printer made every parse observable before the evaluator existed.
+
+**Evaluating (lessons 12–17).** You built runtime values, lexical environments
+with `Rc<RefCell<_>>`, control flow, function calls, closures, and a resolver
+that turns names into lexical distances. The early-binding test — `global`,
+`global` instead of `block`, `block` — is the proof that resolution is real.
+
+**Classes (lessons 18–21).** You added class values, instances and fields, method
+binding with `this`, constructors, and single inheritance with `super`. The
+Animal/Dog/Puppy demo exercises the whole object model at once.
+
+**Proof (lesson 22).** You wired the error classes, kept the REPL alive after
+runtime failures, and proved the happy path with golden CLI tests. `cargo test`
+is the final claim.
+
+Along the way you used Rust the way a real project does: modules and visibility,
+`Box`, `Rc<RefCell<_>>`, derives, `thiserror`, `macro_rules!`, and tests at every
+layer.
+
+## Interesting points
+
+<Callout type="worth-knowing">
+`for` is pure sugar. The parser desugars it into a block containing a `var`
+declaration and a `while` loop. The interpreter has no `for` case at all. One
+primitive, many surface forms.
+</Callout>
+
+- **`this` and `super` are environment bindings, not runtime magic.** `bind`
+  creates an environment with `this`; the resolver records the distance; the
+  evaluator walks that many links. `super` is the same idea one scope farther
+  out, with `this` fetched at `distance - 1`.
+- **Fields shadow methods.** Property lookup checks the instance's fields first,
+  then the class's methods. That is a deliberate language rule, not a bug; the
+  course states it and you can reverse it if you prefer.
+- **The resolver makes lexical scope honest.** Without it, a function could see a
+  local declared later in the same block. With it, `showA` binds to the global
+  `a` before the local `a` exists, so both calls print `global`.
+- **`Rc<RefCell<_>>` is the price of shared mutable scopes.** Closures keep
+  scopes alive after the call returns, and `this` mutates objects shared with the
+  caller. `RefCell` moves the borrow check to runtime; the later closures lesson
+  shows exactly why.
+- **Threads are deliberately absent.** A single-threaded tree-walk interpreter
+  with shared mutable environments does not need them. Forcing concurrency would
+  add complexity without teaching the pipeline. The bytecode/VM follow-up is the
+  natural place for that conversation.
+- **The first error wins.** Neither the parser nor the resolver recovers. That is
+  a simplification, and it keeps error messages honest and line-accurate.
+- **The golden harness is a `macro_rules!` lesson in disguise.** Twelve fixtures,
+  one test body, zero runtime cost.
+
+## Next steps
+
+### 1. Extend this interpreter
+
+The hooks already exist; each of these is a small, satisfying change:
+
+- **`break` and `continue`.** Add a control-flow signal next to `Flow::Return`,
+  propagate it through blocks and `if`, and let `while` consume it.
+- **String methods.** `length`, `substring`, `split`, `contains` — either native
+  functions or methods on a built-in string class.
+- **More operators.** Modulo and unary plus touch the scanner, parser, and
+  evaluator, but not the AST shape: they reuse `Expr::Binary` and `Expr::Unary`.
+- **A small standard library.** `str`, `type`, `max`, `min`, `abs`, and a clock
+  that is already there. Try designing the native-function table before adding
+  them.
+- **Better diagnostics.** Column numbers, source spans, and a caret under the
+  offending token. The scanner already has byte offsets available.
+- **A REPL worth using.** History, multi-line input, and a command to reload a
+  file.
+
+### 2. Build the next project
+
+The natural sequel is a **bytecode compiler and VM**: reuse the scanner and
+parser, compile the AST to instructions, and execute a stack machine. It is
+Crafting Interpreters Part II, and it will make the trade-offs in this tree-walk
+implementation obvious.
+
+After that, the same discipline applies to a compiler in Rust, a GBA emulator, a
+database, a browser, or an operating system. Forja is built so those courses can
+be generated and published one at a time, each with the same checkpoint-first
+structure.
+
+<Callout type="worth-knowing">
+The project source and every checkpoint tag live in the Forja repository:
+[projects/interpreter-in-rust](https://github.com/edorguez/forja/tree/main/projects/interpreter-in-rust).
+Check out a tag, break something, and fix it. That is the fastest way to make the
+code yours.
+</Callout>
+
+### 3. Go deeper
+
+- **Crafting Interpreters** by Robert Nystrom — the direct companion for this
+  course; Part II is the bytecode VM.
+- **Writing an Interpreter in Go** by Thorsten Ball — a second implementation of
+  the same ideas in a different language.
+- **Engineering a Compiler** by Cooper and Torczon — the next step after bytecode.
+- **The Rustonomicon** — for the ownership and interior-mutability details behind
+  `Rc<RefCell<_>>`.
+- Read the source of a real Rust interpreter, such as Rhai or Boa, and compare its
+  choices to yours.
+
+### 4. Ship it
+
+Publish your fork. Write about one design decision — why `for` is sugar, why the
+resolver exists, how `this` is bound. Add your own checkpoint tags and a README
+that shows the demo. The per-lesson share cards on this site are there for exactly
+that kind of post.
+
+## One last thing
+
+The most valuable part of this project is not the final interpreter. It is the
+habit of building a system one working checkpoint at a time, proving each step,
+and only then writing the explanation. That habit transfers to every language and
+every system you will build next.
+
+Now go build the next one.

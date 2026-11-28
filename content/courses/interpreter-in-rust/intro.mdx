@@ -1,0 +1,108 @@
+You are about to build a programming language.
+
+Not a toy that evaluates arithmetic in a `match`, and not a wrapper around an
+existing runtime: a scanner, a parser, a resolver, and a tree-walk evaluator
+that together run programs with variables, loops, functions, closures, classes,
+and inheritance. By the end, `cargo run` starts a REPL and `cargo run -- file.lox`
+runs a script.
+
+<Why>
+An interpreter is one of the best projects for learning Rust deeply. It exercises
+enums and pattern matching, recursive data with `Box`, shared mutable state with
+`Rc<RefCell<_>>`, error design, and testing — all in service of something you can
+run. You are not learning features for their own sake; each one earns its place in
+the pipeline.
+</Why>
+
+<Callout type="definition">
+An **interpreter** reads source text and executes it directly. A **compiler**
+translates source text into another representation before execution. This course
+builds the interpreter kind, specifically a **tree-walk interpreter**: it turns
+source into a syntax tree and walks that tree to produce values.
+</Callout>
+
+## What you will build
+
+The language is Lox-like: expressions, statements, variables, control flow,
+functions, closures, classes, methods, `this`, initializers, and single
+inheritance. The course is split into six modules, each ending in green
+checkpoints:
+
+1. **Getting started** — the pipeline, the crate layout, and a CLI that runs.
+2. **Scanning** — characters become tokens.
+3. **Parsing** — tokens become an AST.
+4. **Evaluating** — the tree produces values, scopes, and closures.
+5. **Classes** — objects, methods, constructors, and inheritance.
+6. **Proof** — error paths, the REPL, golden tests, and the final demo.
+
+<Diagram
+  code={`flowchart LR
+  Source[Source text] --> Scanner
+  Scanner --> Tokens[Tokens]
+  Tokens --> Parser
+  Parser --> AST[AST]
+  AST --> Resolver
+  Resolver --> Interpreter
+  Interpreter --> Output[Values / output]`}
+  caption="Every stage has one job and one output."
+/>
+
+## How this course works
+
+Each lesson is a working chapter, not a fragment:
+
+- It opens with **objectives** and an **intro**, explains the **why** before the
+  code, and shows the exact code from that chapter's checkpoint.
+- It ends with a **summary** and a **checkpoint tag** such as
+  `interp-ch-12-evaluator`. The tag is a commit where the project compiles and
+  `cargo test` passes.
+- Code snippets in the lesson come from the tagged code. You can check out the
+  tag and compare your version line by line.
+- Hints, gotchas, and "worth knowing" boxes are there for the places readers
+  actually get stuck.
+- Mini-challenges ask you to predict a result before running it. That prediction
+  is where the learning happens.
+
+Progress is stored in your browser; no account is needed. The project lives in
+`projects/interpreter-in-rust`, and every chapter has a tag:
+
+```sh
+git tag --list 'interp-ch-*'
+git checkout interp-ch-12-evaluator
+```
+
+## Before you start
+
+You should be comfortable with ownership and borrowing, enums and pattern
+matching, traits, `Result`, Cargo, and recursion. You do **not** need compiler or
+interpreter experience; the course explains each stage from first principles.
+
+```sh
+cd projects/interpreter-in-rust
+cargo test
+cargo run
+```
+
+If `cargo test` is green and `cargo run` shows a prompt, you are ready for
+lesson 1.
+
+## The finished artifact
+
+By the end you will run:
+
+```sh
+cargo run -- examples/fib.lox      # 55
+cargo run -- examples/classes.lox  # Woof
+```
+
+The first uses recursion, control flow, and functions. The second uses classes,
+an override, and inheritance. Both are covered by the golden CLI suite.
+
+<Callout type="worth-knowing">
+The course uses **one** runtime dependency, `thiserror`, and a handful of derives.
+Everything else — the scanner, parser, resolver, evaluator, environments, and
+REPL — is standard library and your own code. That is deliberate: you should be
+able to explain every line.
+</Callout>
+
+Ready? Start with lesson 1: **A Language in a Weekend**.

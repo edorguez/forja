@@ -1,21 +1,16 @@
 import { MDXProvider } from "@mdx-js/react";
 import { useEffect, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useParams } from "react-router-dom";
+import { CourseSidebar } from "../components/course/CourseSidebar";
 import { mdxComponents } from "../components/mdx/MdxComponents";
 import { Checkpoint } from "../components/mdx/Notes";
 import { Badge } from "../components/ui/Badge";
-import {
-  getLesson,
-  groupLessons,
-  type CourseBundle,
-  type LessonEntry,
-} from "../lib/content";
+import { getLesson, type LessonEntry } from "../lib/content";
 import {
   isLessonComplete,
   setLastVisited,
   toggleLessonComplete,
   useProgress,
-  type ProgressState,
 } from "../lib/progress";
 import { NotFoundPage } from "./NotFoundPage";
 import styles from "./LessonPage.module.scss";
@@ -45,12 +40,12 @@ export function LessonPage() {
     >
       <div className={`container ${styles.layout}`}>
         <aside className={styles.aside}>
-          <Sidebar bundle={bundle} currentSlug={lesson.slug} progress={progress} />
+          <CourseSidebar bundle={bundle} active={lesson.slug} progress={progress} />
         </aside>
 
         <details className={styles.mobileNav}>
           <summary>Course contents</summary>
-          <Sidebar bundle={bundle} currentSlug={lesson.slug} progress={progress} />
+          <CourseSidebar bundle={bundle} active={lesson.slug} progress={progress} />
         </details>
 
         <article className={styles.article}>
@@ -120,6 +115,14 @@ export function LessonPage() {
                   </span>
                   <span aria-hidden="true">→</span>
                 </Link>
+              ) : bundle.conclusion ? (
+                <Link to={`/courses/${course.slug}/conclusion`} className={styles.next}>
+                  <span>
+                    <em>Finish</em>
+                    Conclusion & next steps
+                  </span>
+                  <span aria-hidden="true">→</span>
+                </Link>
               ) : (
                 <span />
               )}
@@ -132,10 +135,11 @@ export function LessonPage() {
 }
 
 function LessonBody({ entry }: { entry: LessonEntry }) {
-  const [Loaded, setLoaded] = useState<ComponentType | null>(null);
+  const [Loaded, setLoaded] = useState<ComponentType | null>(() => entry.component ?? null);
   const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
+    if (entry.component) return;
     let cancelled = false;
     entry
       .load()
@@ -159,55 +163,4 @@ function LessonBody({ entry }: { entry: LessonEntry }) {
   }
 
   return <Loaded />;
-}
-
-function Sidebar({
-  bundle,
-  currentSlug,
-  progress,
-}: {
-  bundle: CourseBundle;
-  currentSlug: string;
-  progress: ProgressState;
-}) {
-  const groups = groupLessons(bundle);
-
-  return (
-    <div className={styles.sidebar}>
-      <Link to={`/courses/${bundle.course.slug}`} className={styles.sidebarCourse}>
-        <span className={styles.sidebarEyebrow}>Course</span>
-        {bundle.course.title}
-      </Link>
-
-      <nav aria-label="Lessons">
-        {groups.map((group) => (
-          <div key={group.module.slug} className={styles.sidebarGroup}>
-            <span className={styles.sidebarGroupTitle}>{group.module.title}</span>
-            <ol>
-              {group.lessons.map((lesson) => {
-                const active = lesson.slug === currentSlug;
-                const done = isLessonComplete(progress, bundle.course.slug, lesson.slug);
-                return (
-                  <li key={lesson.slug}>
-                    <Link
-                      to={`/courses/${bundle.course.slug}/lessons/${lesson.slug}`}
-                      className={[active ? styles.sidebarActive : "", done ? styles.sidebarDone : ""]
-                        .filter(Boolean)
-                        .join(" ")}
-                      aria-current={active ? "page" : undefined}
-                    >
-                      <span className={styles.sidebarStatus} aria-hidden="true">
-                        {done ? "✓" : String(lesson.frontmatter.order).padStart(2, "0")}
-                      </span>
-                      <span>{lesson.frontmatter.title}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        ))}
-      </nav>
-    </div>
-  );
 }
