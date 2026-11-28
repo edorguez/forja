@@ -1,0 +1,272 @@
+---
+title: Statements, Blocks, and var
+module: parsing
+order: 10
+estMinutes: 35
+checkpoint: interp-ch-10-statements
+objectives:
+  - Parse a program as a sequence of statements
+  - Distinguish declarations from ordinary statements
+  - Parse blocks, print statements, and variable declarations
+---
+
+Everything so far parsed one expression. A program is a sequence of statements,
+and some statements introduce names. This lesson turns the parser into a program
+parser: declarations, prints, blocks, and variables.
+
+The key structural change is small and important: `parse` no longer parses one
+expression and stops. It loops until the token stream ends.
+
+<Why>
+A program is a list, and each element can contain more lists (blocks). Parsing a
+sequence with a loop and blocks with recursion gives the language its shape
+without a new mechanism. Declarations are separated from statements because only
+declarations introduce names, and that distinction will matter for scoping and
+the resolver later.
+</Why>
+
+## The program loop
+
+```rust title="src/parser.rs"
+    /// Checkpoint 10 parses a sequence of statements and declarations.
+    pub fn parse(mut self) -> Result<Vec<Stmt>, LoxError> {
+        let mut statements = Vec::new();
+        while !self.is_at_end() {
+            statements.push(self.declaration()?);
+        }
+        Ok(statements)
+    }
+```
+
+The loop stops at `Eof`. Each iteration must consume at least one token or the
+parser would spin forever; every declaration path does.
+
+`parse_expression` still exists for tests and for the REPL's expression mode. It
+is the single-expression entry point; `parse` is the program entry point.
+
+## Declarations versus statements
+
+```rust title="src/parser.rs"
+    fn declaration(&mut self) -> Result<Stmt, LoxError> {
+        if self.matches(&[TokenKind::Var]) {
+            return self.var_declaration();
+        }
+        self.statement()
+    }
+```
+
+At this checkpoint `var` is the only declaration. Function and class
+declarations arrive later, and they will slot into this same method. The split
+matters because declarations can appear at the top level and inside blocks, and
+only they introduce bindings.
+
+Ordinary statements are prints, blocks, and expression statements:
+
+```rust title="src/parser.rs"
+    fn statement(&mut self) -> Result<Stmt, LoxError> {
+        if self.matches(&[TokenKind::Print]) {
+            return self.print_statement();
+        }
+        if self.matches(&[TokenKind::LeftBrace]) {
+            return self.block();
+        }
+        self.expression_statement()
+    }
+```
+
+The fallthrough is deliberate: anything that is not a print or a block is an
+expression statement, and it must end with a semicolon.
+
+## Blocks recurse through declarations
+
+```rust title="src/parser.rs"
+    fn block(&mut self) -> Result<Stmt, LoxError> {
+        let mut statements = Vec::new();
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            statements.push(self.declaration()?);
+        }
+        self.consume(TokenKind::RightBrace, "expect '}' after block")?;
+        Ok(Stmt::Block(statements))
+    }
+```
+
+A block contains declarations, not just statements. That is what allows
+`{ var a = 1; print a; }` and, later, nested functions and classes inside a
+block. The closing brace is consumed with `consume`, so a missing `}` produces a
+parse error at the token where the block should have ended.
+
+## Variables and prints
+
+```rust title="src/parser.rs"
+    fn var_declaration(&mut self) -> Result<Stmt, LoxError> {
+        let name = self.consume(TokenKind::Identifier, "expect variable name")?;
+        let initializer = if self.matches(&[TokenKind::Equal]) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        self.consume(
+            TokenKind::Semicolon,
+            "expect ';' after variable declaration",
+        )?;
+        Ok(Stmt::Var { name, initializer })
+    }
+```
+
+The initializer is optional: `var a;` is legal and produces `Stmt::Var` with
+`None`. The runtime will decide what an uninitialized variable means (spoiler:
+`nil`).
+
+```rust title="src/parser.rs"
+    fn print_statement(&mut self) -> Result<Stmt, LoxError> {
+        let value = self.expression()?;
+        self.consume(TokenKind::Semicolon, "expect ';' after value")?;
+        Ok(Stmt::Print(value))
+    }
+```
+
+Expression statements are the same shape without the `print` keyword:
+
+```rust title="src/parser.rs"
+    fn expression_statement(&mut self) -> Result<Stmt, LoxError> {
+        let expr = self.expression()?;
+        self.consume(TokenKind::Semicolon, "expect ';' after expression")?;
+        Ok(Stmt::Expression(expr))
+    }
+```
+
+<Callout type="gotcha">
+Semicolons are not optional. `print 1` without a semicolon is a parse error at
+`Eof`, not a successful statement. The error message names the expectation, which
+is why `consume` takes a message instead of a generic "unexpected token".
+</Callout>
+
+## Printing statements
+
+The statement printer mirrors the expression printer from lesson 7. It makes
+program shape visible before the evaluator exists. The `var` and `block` arms
+carry the new shapes:
+
+```rust title="src/ast.rs"
+            Stmt::Var { name, initializer } => match initializer {
+                Some(expr) => format!("(var {} {})", name.lexeme, expr.to_sexpr()),
+                None => format!("(var {})", name.lexeme),
+            },
+            Stmt::Block(statements) => {
+                let body = statements
+                    .iter()
+                    .map(Stmt::to_sexpr)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if body.is_empty() {
+                    "(block)".to_string()
+                } else {
+                    format!("(block {body})")
+                }
+            }
+
+```
+
+The method has arms for every statement kind, including the ones the parser does
+not produce yet. That is the same forward-compatible AST decision from lesson 7.
+
+<Diagram
+  code={`flowchart TD
+  Program[parse loop] --> Decl[declaration]
+  Decl -->|var| Var[var declaration]
+  Decl --> Stmt[statement]
+  Stmt -->|print| Print[print statement]
+  Stmt -->|{ }| Block[block → declarations]
+  Stmt -->|else| Expr[expression statement]`}
+  caption="A program is a loop of declarations; blocks recurse into the same loop."
+/>
+
+## The CLI prints a program
+
+`run` now iterates over statements and prints each one:
+
+```rust title="src/lib.rs"
+pub fn run(source: &str) -> Result<String, LoxError> {
+    let tokens = scanner::scan_tokens(source)?;
+    let statements = Parser::new(tokens).parse()?;
+
+    let mut output = String::new();
+    for statement in statements {
+        output.push_str(&statement.to_sexpr());
+        output.push('\n');
+    }
+    Ok(output)
+}
+```
+
+```sh
+cargo run -- /tmp/program.lox
+```
+
+```text
+(var a 1)
+(print a)
+(block (var b 2))
+```
+
+## Tests
+
+```rust title="src/parser.rs"
+    #[test]
+    fn parses_variables_prints_and_blocks() {
+        let statements = parse_program("var a = 1; print a; { var b = 2; }");
+        assert_eq!(statements.len(), 3);
+        assert_eq!(statements[0].to_sexpr(), "(var a 1)");
+        assert_eq!(statements[1].to_sexpr(), "(print a)");
+        assert_eq!(statements[2].to_sexpr(), "(block (var b 2))");
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn variables_can_be_uninitialized() {
+        let statements = parse_program("var a;");
+        assert_eq!(statements[0].to_sexpr(), "(var a)");
+    }
+```
+
+The failure tests pin the two most common punctuation mistakes:
+
+```rust title="src/parser.rs"
+    #[test]
+    fn requires_a_semicolon_after_a_statement() {
+        let tokens = scanner::scan_tokens("print 1").unwrap();
+        let error = Parser::new(tokens).parse().unwrap_err();
+        assert!(error.to_string().contains("expect ';' after value"));
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn requires_a_closing_brace() {
+        let tokens = scanner::scan_tokens("{ var a = 1;").unwrap();
+        let error = Parser::new(tokens).parse().unwrap_err();
+        assert!(error.to_string().contains("expect '}' after block"));
+    }
+```
+
+<Challenge>
+Allow stray semicolons (`;;;`) by adding a `Stmt::Empty` node. The parser should
+consume a leading `;` in `statement` and return `Stmt::Empty`; the printer should
+render it as `()`. Add a test with `;;;`. Before coding, predict what `parse`
+returns for a source that is only semicolons.
+</Challenge>
+
+<Callout type="hint">
+An empty statement is a real statement, not a skipped token: it has to be
+represented in `Vec<Stmt>` so the parser consumes it exactly once. If you skip
+without returning anything, the loop still needs to make progress.
+</Callout>
+
+<Summary>
+The parser now reads programs: a loop of declarations, blocks that recurse into
+declarations, `print`, expression statements, and `var` with an optional
+initializer. The checkpoint **interp-ch-10-statements** prints correct statement
+trees. Next, assignment gives variables a way to change, and parse errors get
+their final shape.
+</Summary>
