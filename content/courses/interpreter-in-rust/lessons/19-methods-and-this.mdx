@@ -1,0 +1,263 @@
+---
+title: Methods and this
+module: classes
+order: 19
+estMinutes: 35
+checkpoint: interp-ch-19-methods
+objectives:
+  - Look up methods on an instance's class
+  - Bind the receiver into a fresh `this` environment
+  - Resolve `this` through the resolver's lexical depth
+---
+
+Instances have fields. Classes have methods. This lesson connects them: a method
+call finds the function on the class, binds the instance as `this`, and runs the
+body in that bound environment.
+
+`this` is the first name the language supplies rather than the user. It is still
+a variable at runtime — defined in an environment — which is why the resolver
+already knows how to handle it.
+
+<Why>
+A method is a function that needs a receiver. The function value stored on the
+class is shared by every instance, so it cannot hardcode one instance. Binding
+creates a small environment containing `this` and encloses the method's original
+closure. Every call gets a fresh binding, but the class's function value stays
+shared.
+</Why>
+
+<Callout type="definition">
+A **bound method** is a method paired with the instance it was accessed through.
+The pairing lives in an environment that defines `this`.
+</Callout>
+
+## Parsing `this`
+
+```rust title="src/parser.rs"
+        if self.matches(&[TokenKind::This]) {
+            let keyword = self.previous();
+            let id = self.fresh_id();
+            return Ok(Expr::This { keyword, id });
+        }
+```
+
+`this` is a primary expression with an id, like a variable. The resolver will
+give it a lexical distance; the interpreter will use that distance to find the
+instance.
+
+## Finding a method
+
+```rust title="src/value.rs"
+impl LoxClass {
+    pub fn find_method(&self, name: &str) -> Option<Rc<LoxFunction>> {
+        if let Some(method) = self.methods.get(name) {
+            return Some(method.clone());
+        }
+        self.superclass
+            .as_ref()
+            .and_then(|superclass| superclass.find_method(name))
+    }
+}
+```
+
+The superclass branch is already present for inheritance. At this checkpoint
+classes have no superclass, so the lookup is a single map access.
+
+## Binding the receiver
+
+```rust title="src/value.rs"
+impl LoxFunction {
+    /// Bind a method to an instance by defining `this` in a fresh environment.
+    pub fn bind(&self, instance: &Rc<RefCell<LoxInstance>>) -> LoxFunction {
+        let environment = Environment::new(Some(self.closure.clone()));
+        environment
+            .borrow_mut()
+            .define("this", Value::Instance(instance.clone()));
+
+        LoxFunction {
+            declaration: self.declaration.clone(),
+            closure: environment,
+            is_initializer: self.is_initializer,
+        }
+    }
+}
+```
+
+`bind` does not change the declaration. It only changes the closure: a new
+environment whose parent is the method's original closure, with `this` defined.
+The new `LoxFunction` shares the declaration via `Rc`, so binding is cheap.
+
+## Property access, now with methods
+
+```rust title="src/interpreter.rs"
+            Expr::Get { object, name } => {
+                let object = self.evaluate(object)?;
+                match object {
+                    Value::Instance(instance) => {
+                        let field = instance.borrow().fields.get(&name.lexeme).cloned();
+                        if let Some(value) = field {
+                            return Ok(value);
+                        }
+
+                        let method = instance.borrow().class.find_method(&name.lexeme);
+                        match method {
+                            Some(method) => Ok(Value::Function(Rc::new(method.bind(&instance)))),
+                            None => Err(self.runtime_error(
+                                name,
+                                format!("undefined property '{}'", name.lexeme),
+                            )),
+                        }
+                    }
+                    _ => Err(self.runtime_error(name, "only instances have properties")),
+                }
+            }
+```
+
+The order is deliberate: **fields first, then methods**. A field named `speak`
+shadows a method named `speak` on that instance. That is a language rule; if you
+prefer methods to win, reverse the checks and document it.
+
+The returned value is a new bound `LoxFunction`. The call machinery from lesson
+15 does the rest: arity check, parameter environment, body, return.
+
+## Evaluating `this`
+
+```rust title="src/interpreter.rs"
+            Expr::This { keyword, id } => {
+                let distance = self.locals.get(id).copied();
+                match distance {
+                    Some(distance) => {
+                        match self.environment.borrow().get_at(distance, "this") {
+                            Some(value) => Ok(value),
+                            None => Err(self.runtime_error(
+                                keyword,
+                                "cannot use 'this' outside a method",
+                            )),
+                        }
+                    }
+                    None => Err(self.runtime_error(keyword, "cannot use 'this' outside a method")),
+                }
+            }
+```
+
+The resolver gives `this` a distance exactly like a local: the method's
+parameters are one scope inside the binding, so `this` is usually distance 1.
+`get_at` walks that many links and finds the instance.
+
+If `this` appears outside a method, the resolver rejects it before execution.
+The runtime check is a defensive second line, not the primary rule.
+
+<Diagram
+  code={`flowchart LR
+  Instance["Foo instance"] --> Class["Foo class: methods"]
+  Class --> Method["speak()"]
+  Method --> Bind["bind: env with this"]
+  Bind --> Body["method body"]
+  Body -->|this| Instance`}
+  caption="A method is shared; binding gives it a receiver."
+/>
+
+## What works now
+
+```text
+class Greeter {
+  greet() {
+    this.message = "hello";
+    return this.message + " from a method";
+  }
+}
+
+var g = Greeter();
+print g.greet();       // hello from a method
+print g.message;       // hello
+```
+
+The method writes a field through `this`, then reads it back. The field persists
+on the instance after the call because the instance is shared with the caller.
+
+```text
+class Counter {
+  increment() {
+    this.value = this.value + 1;
+    return this.value;
+  }
+}
+
+var c = Counter();
+c.value = 0;
+print c.increment();  // 1
+print c.increment();  // 2
+```
+
+<Callout type="gotcha">
+Every property access that finds a method returns a **new** bound function. That
+is why `var m = obj.method; m();` works: `m` has already captured `obj`. It also
+means two accesses are not pointer-equal, which matters for `==` on functions
+(identity comparison).
+</Callout>
+
+## Tests
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn calls_methods() {
+        assert_eq!(
+            run("class Foo { bar() { return 2; } } print Foo().bar();").unwrap(),
+            "2\n"
+        );
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn this_refers_to_the_instance() {
+        assert_eq!(
+            run("class Foo { who() { return this; } } print Foo().who();").unwrap(),
+            "Foo instance\n"
+        );
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn methods_read_fields_through_this() {
+        let source = r#"
+class Foo {
+  set() { this.x = 1; }
+  get() { return this.x; }
+}
+var f = Foo();
+f.set();
+print f.get();
+"#;
+        assert_eq!(run(source).unwrap(), "1\n");
+    }
+```
+
+<Callout type="worth-knowing">
+`this` is not special-cased in the evaluator beyond its lookup. It is an
+environment binding created by `bind`, exactly like a parameter. That uniformity
+is why nested functions inside methods can still reach `this` through the
+resolver's distance.
+</Callout>
+
+<Challenge>
+Prove that method extraction keeps its receiver. Create two instances, extract
+`increment` from each into variables, and call them alternately. The counters
+must stay independent. Then explain why the extracted function does not need the
+instance passed again.
+</Challenge>
+
+<Callout type="hint">
+`var first = a.increment;` stores a bound function whose closure already defines
+`this = a`. The call `first()` uses that environment; no receiver argument is
+involved.
+</Callout>
+
+<Summary>
+Methods are looked up on the class, bound to the instance in a fresh `this`
+environment, and called through the existing function machinery. Fields shadow
+methods on a per-instance basis, and extracted methods keep their receiver. The
+checkpoint **interp-ch-19-methods** passes its method and `this` tests. Next,
+constructors run automatically when an instance is created.
+</Summary>
