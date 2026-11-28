@@ -376,13 +376,18 @@ impl Interpreter {
                 (native.function)(&arguments).map_err(|message| self.runtime_error(paren, message))
             }
             Value::Class(class) => {
-                if !arguments.is_empty() {
-                    return Err(self.arity_error(paren, 0, arguments.len()));
-                }
                 let instance = Rc::new(RefCell::new(LoxInstance {
                     class: class.clone(),
                     fields: HashMap::new(),
                 }));
+
+                if let Some(initializer) = class.find_method("init") {
+                    let initializer = Rc::new(initializer.bind(&instance));
+                    self.call_function(&initializer, paren, arguments)?;
+                } else if !arguments.is_empty() {
+                    return Err(self.arity_error(paren, 0, arguments.len()));
+                }
+
                 Ok(Value::Instance(instance))
             }
             _ => Err(self.runtime_error(paren, "can only call functions and classes")),
@@ -408,6 +413,12 @@ impl Interpreter {
         let previous = self.environment.clone();
         self.environment = environment;
 
+        let initializer_instance = if function.is_initializer {
+            function.closure.borrow().get("this")
+        } else {
+            None
+        };
+
         let mut result = Ok(Value::Nil);
         for statement in &function.declaration.body {
             match self.execute(statement) {
@@ -424,7 +435,11 @@ impl Interpreter {
         }
 
         self.environment = previous;
-        result
+
+        match result {
+            Ok(_) if function.is_initializer => Ok(initializer_instance.unwrap_or(Value::Nil)),
+            other => other,
+        }
     }
 
     fn arity_error(&self, token: &Token, expected: usize, got: usize) -> LoxError {
@@ -460,9 +475,7 @@ mod tests {
     fn run(source: &str) -> Result<String, LoxError> {
         let tokens = scanner::scan_tokens(source).expect("source should scan");
         let statements = Parser::new(tokens).parse().expect("source should parse");
-        let locals = crate::resolver::Resolver::new()
-            .resolve(&statements)
-            .expect("source should resolve");
+        let locals = crate::resolver::Resolver::new().resolve(&statements)?;
         let mut interpreter = Interpreter::with_locals(locals);
         interpreter.interpret(&statements)?;
         Ok(interpreter.into_output())
@@ -765,5 +778,42 @@ f.set();
 print f.get();
 "#;
         assert_eq!(run(source).unwrap(), "1\n");
+    }
+
+    #[test]
+    fn initializers_set_fields() {
+        let source = r#"
+class Point {
+  init(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+  sum() { return this.x + this.y; }
+}
+var p = Point(2, 3);
+print p.sum();
+print p.x;
+"#;
+        assert_eq!(run(source).unwrap(), "5\n2\n");
+    }
+
+    #[test]
+    fn initializers_return_the_instance() {
+        assert_eq!(
+            run("class Foo { init() { this.x = 1; } } print Foo();").unwrap(),
+            "Foo instance\n"
+        );
+    }
+
+    #[test]
+    fn initializers_require_arity() {
+        let error = run("class Point { init(x) {} } Point();").unwrap_err();
+        assert!(error.to_string().contains("expected 1 arguments but got 0"));
+    }
+
+    #[test]
+    fn initializers_cannot_return_a_value() {
+        let error = run("class Foo { init() { return 1; } }").unwrap_err();
+        assert!(error.to_string().contains("can't return a value"));
     }
 }

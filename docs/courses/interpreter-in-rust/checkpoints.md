@@ -21,3 +21,4 @@
 | interp-ch-17-resolver | cargo test | 85 unit + 8 golden | lexical depths + early binding | `src/resolver.rs`, `Resolver`, `locals` |
 | interp-ch-18-classes | cargo test | 93 unit + 9 golden | class values, instances, fields | `src/interpreter.rs`, `LoxClass`, `LoxInstance` |
 | interp-ch-19-methods | cargo test | 97 unit + 10 golden | methods, `this`, bound calls | `src/interpreter.rs`, `LoxFunction::bind`, `find_method` |
+| interp-ch-20-initializers | cargo test | 101 unit + 11 golden | `init`, constructor arity, implicit return | `src/interpreter.rs`, `call_value`, `is_initializer` |

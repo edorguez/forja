@@ -1,0 +1,15 @@
+class Point {
+  init(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+
+  sum() {
+    return this.x + this.y;
+  }
+}
+
+var p = Point(2, 3);
+print p.sum();
+print p.x;
+print p;
