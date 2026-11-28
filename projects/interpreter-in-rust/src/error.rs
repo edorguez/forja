@@ -1,0 +1,9 @@
+use thiserror::Error;
+
+/// Every recoverable failure in the interpreter carries a message a reader can
+/// act on. Later checkpoints add scan, parse, resolve, and runtime variants.
+#[derive(Debug, Error)]
+pub enum LoxError {
+    #[error("io error: {0}")]
+    Io(String),
+}
