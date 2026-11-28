@@ -14,15 +14,14 @@ enum Flow {
 
 /// Walks the AST and produces values.
 pub struct Interpreter {
-    globals: EnvRef,
     environment: EnvRef,
     output: String,
 }
 
 impl Interpreter {
     pub fn new() -> Self {
-        let globals = Environment::new(None);
-        globals.borrow_mut().define(
+        let environment = Environment::new(None);
+        environment.borrow_mut().define(
             "clock",
             Value::Native(Rc::new(NativeFunction {
                 name: "clock",
@@ -32,8 +31,7 @@ impl Interpreter {
         );
 
         Self {
-            environment: globals.clone(),
-            globals,
+            environment,
             output: String::new(),
         }
     }
@@ -116,7 +114,7 @@ impl Interpreter {
             Stmt::Function(declaration) => {
                 let function = LoxFunction {
                     declaration: declaration.clone(),
-                    closure: self.globals.clone(),
+                    closure: self.environment.clone(),
                     is_initializer: false,
                 };
                 self.environment.borrow_mut().define(
@@ -541,5 +539,56 @@ print fib(10);
             run("fun f() { return 1; } var g = f; print g();").unwrap(),
             "1\n"
         );
+    }
+
+    #[test]
+    fn closures_capture_their_environment() {
+        let source = r#"
+fun makeCounter() {
+  var count = 0;
+  fun increment() {
+    count = count + 1;
+    return count;
+  }
+  return increment;
+}
+var counter = makeCounter();
+print counter();
+print counter();
+"#;
+        assert_eq!(run(source).unwrap(), "1\n2\n");
+    }
+
+    #[test]
+    fn each_closure_has_its_own_state() {
+        let source = r#"
+fun makeCounter() {
+  var count = 0;
+  fun increment() {
+    count = count + 1;
+    return count;
+  }
+  return increment;
+}
+var first = makeCounter();
+var second = makeCounter();
+print first();
+print first();
+print second();
+"#;
+        assert_eq!(run(source).unwrap(), "1\n2\n1\n");
+    }
+
+    #[test]
+    fn closures_read_outer_locals() {
+        let source = r#"
+fun outer() {
+  var x = "captured";
+  fun inner() { return x; }
+  return inner;
+}
+print outer()();
+"#;
+        assert_eq!(run(source).unwrap(), "captured\n");
     }
 }

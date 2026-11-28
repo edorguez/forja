@@ -1,0 +1,15 @@
+fun makeCounter() {
+  var count = 0;
+  fun increment() {
+    count = count + 1;
+    return count;
+  }
+  return increment;
+}
+
+var counter = makeCounter();
+print counter();
+print counter();
+
+var other = makeCounter();
+print other();

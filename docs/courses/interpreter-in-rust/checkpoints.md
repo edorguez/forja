@@ -17,3 +17,4 @@
 | interp-ch-13-environments | cargo test | 58 unit + 4 golden | lexical environments + assignment | `src/environment.rs`, `Environment`, `EnvRef` |
 | interp-ch-14-control-flow | cargo test | 67 unit + 5 golden | if/while/for + short-circuit logic | `src/parser.rs`, `if_statement`, `while_statement`, `for_statement` |
 | interp-ch-15-functions | cargo test | 76 unit + 6 golden | functions, calls, return, native clock | `src/interpreter.rs`, `LoxFunction`, `Flow` |
+| interp-ch-16-closures | cargo test | 79 unit + 7 golden | captured environments | `src/interpreter.rs`, `LoxFunction.closure` |
