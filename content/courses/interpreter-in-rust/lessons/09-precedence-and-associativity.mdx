@@ -1,0 +1,208 @@
+---
+title: Precedence and Associativity
+module: parsing
+order: 9
+estMinutes: 35
+checkpoint: interp-ch-09-precedence
+objectives:
+  - Encode precedence by layering grammar methods
+  - Make arithmetic left-associative with loops
+  - Parse equality and comparison around arithmetic
+---
+
+The parser can build multiplication trees. Real expressions mix operators:
+`1 + 2 * 3` must multiply first, and `1 - 2 - 3` must subtract left to right.
+This lesson adds the grammar layers that encode both rules.
+
+The surprising part is how little code it takes. Precedence is not a table to
+look up at runtime; it is the order in which the methods call each other.
+
+<Why>
+A recursive-descent parser turns the grammar's precedence ladder into a call
+chain. `expression` calls `equality`, which calls `comparison`, which calls
+`term`, which calls `factor`. The tighter the rule, the deeper the call. A loop
+inside each method handles left associativity. This is the whole mechanism.
+</Why>
+
+## The ladder
+
+```rust title="src/parser.rs"
+    fn expression(&mut self) -> Result<Expr, LoxError> {
+        self.equality()
+    }
+
+    fn equality(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.comparison()?;
+
+        while self.matches(&[TokenKind::BangEqual, TokenKind::EqualEqual]) {
+            let operator = self.previous();
+            let right = self.comparison()?;
+            expr = Expr::Binary {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+```
+
+`equality` is the loosest rule, so it is the outermost method. It calls
+`comparison` before looking for `==` or `!=`. That means the operands of equality
+are comparison expressions, not raw primaries.
+
+```rust title="src/parser.rs"
+    fn comparison(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.term()?;
+
+        while self.matches(&[
+            TokenKind::Greater,
+            TokenKind::GreaterEqual,
+            TokenKind::Less,
+            TokenKind::LessEqual,
+        ]) {
+            let operator = self.previous();
+            let right = self.term()?;
+            expr = Expr::Binary {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+```
+
+Comparison sits between equality and arithmetic. It calls `term` for its
+operands, so `1 + 2 < 3` parses as `(< (+ 1 2) 3)`.
+
+```rust title="src/parser.rs"
+    fn term(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.factor()?;
+
+        while self.matches(&[TokenKind::Minus, TokenKind::Plus]) {
+            let operator = self.previous();
+            let right = self.factor()?;
+            expr = Expr::Binary {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+```
+
+`term` handles addition and subtraction, calling `factor` for each operand. The
+loop is what makes `1 - 2 - 3` left-associative: each pass wraps everything
+built so far.
+
+<Diagram
+  code={`flowchart TD
+  Expression[expression] --> Equality[equality]
+  Equality --> Comparison[comparison]
+  Comparison --> Term[term]
+  Term --> Factor[factor]
+  Factor --> Unary[unary]
+  Unary --> Primary[primary]`}
+  caption="Lower in the diagram means tighter binding."
+/>
+
+## Why the order is the precedence
+
+Consider `1 + 2 * 3`. `expression` calls `equality`, which calls `comparison`,
+which calls `term`. `term` parses `1`, sees `+`, and asks `factor` for the right
+operand. `factor` parses `2`, sees `*`, and consumes `2 * 3` before returning.
+`term` then builds `(+ 1 (* 2 3))`.
+
+If `factor` called `term` instead, the multiplication would be parsed as if it
+were addition — a classic precedence inversion. The call direction is the rule.
+
+<Callout type="gotcha">
+`1 - 2 - 3` is not `1 - (2 - 3)`. Subtraction is left-associative, and the loop
+produces `(- (- 1 2) 3)`. If you replace the loop with right recursion, the tree
+changes and the result changes. Associativity is a parsing decision, not an
+evaluation one.
+</Callout>
+
+## Tests that read like arithmetic
+
+The test names state the rule, and the expected S-expressions make the tree
+visible.
+
+```rust title="src/parser.rs"
+    #[test]
+    fn gives_multiplication_precedence_over_addition() {
+        assert_eq!(parse("1 + 2 * 3").to_sexpr(), "(+ 1 (* 2 3))");
+        assert_eq!(parse("1 * 2 + 3").to_sexpr(), "(+ (* 1 2) 3)");
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn subtraction_is_left_associative() {
+        assert_eq!(parse("1 - 2 - 3").to_sexpr(), "(- (- 1 2) 3)");
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn comparisons_bind_tighter_than_equality() {
+        assert_eq!(parse("1 < 2 == true").to_sexpr(), "(== (< 1 2) true)");
+        assert_eq!(parse("1 + 2 == 3").to_sexpr(), "(== (+ 1 2) 3)");
+    }
+```
+
+Grouping is the escape hatch: parentheses recurse back to `expression`, so the
+inner tree is built first and the outer operator sees it as a single operand.
+
+```rust title="src/parser.rs"
+    #[test]
+    fn grouping_overrides_precedence() {
+        assert_eq!(parse("(1 + 2) * 3").to_sexpr(), "(* (group (+ 1 2)) 3)");
+    }
+```
+
+<Callout type="worth-knowing">
+Production parsers sometimes use precedence climbing or Pratt parsing, which
+encode precedence in numbers and loops instead of methods. Those are compact but
+less obvious to a reader. Recursive descent is longer by a few methods and much
+easier to trace — a good trade for a first interpreter.
+</Callout>
+
+## Everything still ends at EOF
+
+The entry points did not change: the whole expression is parsed, then the parser
+requires `Eof`. The CLI prints the tree:
+
+```sh
+cargo run -- /tmp/precedence.lox   # file contains: 1 + 2 * 3
+```
+
+```text
+(+ 1 (* 2 3))
+```
+
+<Challenge>
+Add an exponent operator `**` that binds tighter than unary but is
+right-associative, so `2 ** 3 ** 2` parses as `2 ** (3 ** 2)`. You will need a
+token kind, a scanner lookahead for `*`, and a parser method between `unary` and
+`factor`. Before coding, predict the S-expression for that input.
+</Challenge>
+
+<Callout type="hint">
+Right associativity means the method calls itself for the right operand instead
+of looping: `let right = self.power()?`. The scanner must check for a second `*`
+after the first, exactly like `!=` checks for `=`.
+</Callout>
+
+<Summary>
+You encoded precedence as a call ladder and associativity as loops. Equality,
+comparison, addition, subtraction, multiplication, and division now produce
+correct trees, and grouping overrides them all. The checkpoint
+**interp-ch-09-precedence** passes its arithmetic tests. Next, expressions
+become programs: statements, blocks, and `var`.
+</Summary>
