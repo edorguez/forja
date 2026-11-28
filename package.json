@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
+    "validate:content": "vitest run src/lib/content.test.ts",
+    "validate:content": "vitest run src/lib/content.test.ts",
     "check": "npm run lint && npm test && npm run build",
     "screenshots": "node scripts/screenshots.mjs",
     "test:watch": "vitest",
