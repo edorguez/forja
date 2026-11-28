@@ -38,7 +38,8 @@ impl<'a> Scanner<'a> {
             '+' => self.push(TokenKind::Plus, "+"),
             ';' => self.push(TokenKind::Semicolon, ";"),
             '*' => self.push(TokenKind::Star, "*"),
-            '/' => self.push(TokenKind::Slash, "/"),
+            '/' => self.slash()?,
+            '"' => self.string()?,
 
             '!' => self.two_char('=', TokenKind::BangEqual, TokenKind::Bang, "!=", "!"),
             '=' => self.two_char('=', TokenKind::EqualEqual, TokenKind::Equal, "==", "="),
@@ -48,6 +49,7 @@ impl<'a> Scanner<'a> {
             ' ' | '\r' | '\t' => {}
             '\n' => self.line += 1,
 
+            ch if ch.is_ascii_digit() => self.number(ch),
             ch if ch.is_ascii_alphabetic() || ch == '_' => self.identifier(ch),
 
             other => {
@@ -83,6 +85,130 @@ impl<'a> Scanner<'a> {
         } else {
             false
         }
+    }
+
+    fn peek_char(&mut self) -> Option<char> {
+        self.chars.peek().map(|(_, ch)| *ch)
+    }
+
+    /// Consume a number: digits, then an optional fractional part. A trailing
+    /// dot is a member access, not part of the number.
+    fn number(&mut self, first: char) {
+        let mut lexeme = String::from(first);
+
+        while let Some(ch) = self.peek_char() {
+            if ch.is_ascii_digit() {
+                lexeme.push(ch);
+                self.chars.next();
+            } else {
+                break;
+            }
+        }
+
+        if self.peek_char() == Some('.') {
+            let mut lookahead = self.chars.clone();
+            lookahead.next();
+            if lookahead
+                .peek()
+                .map(|(_, ch)| ch.is_ascii_digit())
+                .unwrap_or(false)
+            {
+                lexeme.push('.');
+                self.chars.next();
+                while let Some(ch) = self.peek_char() {
+                    if ch.is_ascii_digit() {
+                        lexeme.push(ch);
+                        self.chars.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+
+        self.push(TokenKind::Number, &lexeme);
+    }
+
+    /// Strings keep their raw source text (quotes and escapes included); the
+    /// parser decodes them into values. Escaped quotes must not close the string.
+    fn string(&mut self) -> Result<(), LoxError> {
+        let mut lexeme = String::from('"');
+
+        loop {
+            match self.chars.next() {
+                None => {
+                    return Err(LoxError::Scan {
+                        line: self.line,
+                        message: "unterminated string".to_string(),
+                    });
+                }
+                Some((_, '"')) => {
+                    lexeme.push('"');
+                    break;
+                }
+                Some((_, '\\')) => {
+                    lexeme.push('\\');
+                    match self.chars.next() {
+                        Some((_, escaped)) => {
+                            if escaped == '\n' {
+                                self.line += 1;
+                            }
+                            lexeme.push(escaped);
+                        }
+                        None => {
+                            return Err(LoxError::Scan {
+                                line: self.line,
+                                message: "unterminated string".to_string(),
+                            });
+                        }
+                    }
+                }
+                Some((_, '\n')) => {
+                    self.line += 1;
+                    lexeme.push('\n');
+                }
+                Some((_, ch)) => lexeme.push(ch),
+            }
+        }
+
+        self.push(TokenKind::String, &lexeme);
+        Ok(())
+    }
+
+    /// `/` starts a line comment, a block comment, or is a division operator.
+    fn slash(&mut self) -> Result<(), LoxError> {
+        if self.matches('/') {
+            while let Some(ch) = self.peek_char() {
+                if ch == '\n' {
+                    break;
+                }
+                self.chars.next();
+            }
+            return Ok(());
+        }
+
+        if self.matches('*') {
+            loop {
+                match self.chars.next() {
+                    None => {
+                        return Err(LoxError::Scan {
+                            line: self.line,
+                            message: "unterminated block comment".to_string(),
+                        });
+                    }
+                    Some((_, '*')) => {
+                        if self.matches('/') {
+                            return Ok(());
+                        }
+                    }
+                    Some((_, '\n')) => self.line += 1,
+                    Some(_) => {}
+                }
+            }
+        }
+
+        self.push(TokenKind::Slash, "/");
+        Ok(())
     }
 
     /// Maximal munch: consume every identifier character, then decide whether
@@ -215,5 +341,51 @@ mod tests {
     fn rejects_unknown_characters() {
         let error = Scanner::new("@").scan_tokens().unwrap_err();
         assert!(error.to_string().contains("unexpected character '@'"));
+    }
+
+    #[test]
+    fn scans_numbers() {
+        let tokens = scan("123 45.67 1.");
+        assert_eq!(tokens[0].kind, TokenKind::Number);
+        assert_eq!(tokens[0].lexeme, "123");
+        assert_eq!(tokens[1].lexeme, "45.67");
+        assert_eq!(tokens[2].lexeme, "1");
+        assert_eq!(tokens[3].kind, TokenKind::Dot);
+    }
+
+    #[test]
+    fn keeps_strings_raw_and_handles_escaped_quotes() {
+        let tokens = scan(r#""hello" "a\"b""#);
+        assert_eq!(tokens[0].kind, TokenKind::String);
+        assert_eq!(tokens[0].lexeme, r#""hello""#);
+        assert_eq!(tokens[1].kind, TokenKind::String);
+        assert_eq!(tokens[1].lexeme, r#""a\"b""#);
+    }
+
+    #[test]
+    fn counts_lines_inside_strings() {
+        let tokens = scan("\"a\nb\"");
+        assert_eq!(tokens[0].kind, TokenKind::String);
+        assert_eq!(tokens[1].kind, TokenKind::Eof);
+        assert_eq!(tokens[1].line, 2);
+    }
+
+    #[test]
+    fn rejects_unterminated_strings() {
+        let error = Scanner::new("\"hello").scan_tokens().unwrap_err();
+        assert!(error.to_string().contains("unterminated string"));
+    }
+
+    #[test]
+    fn skips_line_and_block_comments() {
+        let tokens = scan("// one\n/* two\nthree */ +");
+        assert_eq!(tokens[0].kind, TokenKind::Plus);
+        assert_eq!(tokens[0].line, 3);
+    }
+
+    #[test]
+    fn rejects_unterminated_block_comments() {
+        let error = Scanner::new("/* open").scan_tokens().unwrap_err();
+        assert!(error.to_string().contains("unterminated block comment"));
     }
 }

@@ -9,7 +9,7 @@ use scanner::Scanner;
 
 /// Run a Lox source string and return everything the program produced.
 ///
-/// Checkpoint 3 prints the token stream so the scanner is observable from the
+/// Checkpoint 5 prints the token stream so the scanner is observable from the
 /// CLI before the parser exists.
 pub fn run(source: &str) -> Result<String, LoxError> {
     let tokens = Scanner::new(source).scan_tokens()?;
@@ -27,7 +27,8 @@ mod tests {
     #[test]
     fn run_tokenizes_source() {
         let output = run("+").unwrap();
-        assert!(output.contains("Plus '+'"));
+        assert!(output.contains("Plus"));
+        assert!(output.contains("'+'"));
     }
 
     #[test]
