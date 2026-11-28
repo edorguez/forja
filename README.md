@@ -71,7 +71,7 @@ domain is added later, Pages supports a `CNAME` file and the base path becomes
 - [x] Phase 2 — website shell + hand-written sample lesson
 - [x] Phase 3 — build-x engine
 - [x] Phase 4 — flagship: Build an Interpreter in Rust *(22/22 checkpoints, 22/22 lessons, intro + conclusion + next steps, QA passed)*
-- [ ] Phase 5 — deploy to GitHub Pages
+- [x] Phase 5 — deployed to GitHub Pages at **https://edorguez.github.io/forja/**
 
 See [docs/PLAN.md](docs/PLAN.md) for the full plan.
 

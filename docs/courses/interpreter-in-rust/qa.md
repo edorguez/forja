@@ -16,6 +16,12 @@
 | Rust tests | pass | 109 unit + 12 golden CLI + 5 CLI/error tests |
 | Site build | pass | lint, 15 site tests, production build |
 | Detector | pass | 0 anti-patterns across 22 lessons, course page, catalog, home |
+| Intro / conclusion | pass | course bookends render, including a Next steps section |
+| Prerender | pass | 26 static routes + 404; hydrated with no warnings |
+| SEO | pass | per-route title, description, canonical, OG/Twitter; sitemap + robots |
+| Share cards | pass | 22 lesson cards + course/intro/conclusion OG images |
+| Hero artwork | pass | local vector-rendered PNG, base-aware on GitHub Pages |
+| Deployment | pass | GitHub Pages workflow green at https://edorguez.github.io/forja/ |
 | Dark mode | pass | desktop + mobile screenshots reviewed |
 | REPL/error paths | pass | subprocess tests for scan/parse/resolve/runtime + REPL survival |
 | Examples | pass | `fib.lox` → 55; `classes.lox` → Woof |
@@ -28,6 +34,8 @@
 - lesson 22 error enum snippet aligned with the checkpoint
 - course description width corrected
 - all lesson titles containing colons quoted for YAML
+- public course assets (`hero.png`, language icons) prefixed with the deployment base
+- native oxlint/rolldown bindings installed per platform by a `postinstall` script
 
 ## Blockers
 
