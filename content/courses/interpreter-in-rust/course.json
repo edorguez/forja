@@ -3,7 +3,7 @@
   "slug": "interpreter-in-rust",
   "title": "Build an Interpreter in Rust",
   "tagline": "From source text to a working tree-walk interpreter — one tested lesson at a time.",
-  "description": "Build a Lox-like interpreter in Rust from scratch: scanner, parser, AST, evaluator, environments, closures and classes. Every lesson ends with a checkpoint that compiles and passes its tests.",
+  "description": "Build a Lox-like interpreter in Rust from scratch: scanner, recursive-descent parser, AST, evaluator, lexical environments with Rc<RefCell<_>>, closures, classes and single inheritance. Every lesson ends with a checkpoint that compiles and passes cargo test.",
   "language": {
     "id": "rust",
     "label": "Rust",
@@ -14,19 +14,22 @@
   "prerequisites": [
     "Ownership and borrowing",
     "Enums and pattern matching",
-    "Traits",
-    "Cargo basics"
+    "Traits and impl",
+    "Result and the ? operator",
+    "Cargo basics",
+    "Recursion"
   ],
   "outcomes": [
     "Scan source text into tokens",
     "Parse tokens into an AST with a recursive-descent parser",
     "Evaluate expressions, statements, closures and classes",
-    "Read and extend a complete, tested interpreter codebase"
+    "Use Box, Rc and RefCell correctly in a real codebase",
+    "Prove a language works with golden CLI tests"
   ],
-  "topics": ["parsing", "AST", "tree-walk interpreter", "closures", "language design"],
+  "topics": ["parsing", "AST", "tree-walk interpreter", "closures", "classes", "smart pointers", "Rust"],
   "project": {
     "repo": "projects/interpreter-in-rust",
-    "checkpointPrefix": "ch-",
+    "checkpointPrefix": "interp-ch-",
     "testCommand": "cargo test"
   },
   "theme": {
@@ -34,9 +37,34 @@
   },
   "modules": [
     {
+      "slug": "getting-started",
+      "title": "Getting Started",
+      "summary": "The pipeline, the crate layout, and a CLI that runs."
+    },
+    {
       "slug": "scanning",
       "title": "Scanning",
       "summary": "Turn raw source text into a stream of tokens."
+    },
+    {
+      "slug": "parsing",
+      "title": "Parsing",
+      "summary": "Turn tokens into an abstract syntax tree."
+    },
+    {
+      "slug": "evaluating",
+      "title": "Evaluating",
+      "summary": "Walk the tree, manage scopes, and close over environments."
+    },
+    {
+      "slug": "classes",
+      "title": "Classes",
+      "summary": "Objects, methods, constructors, and inheritance."
+    },
+    {
+      "slug": "proof",
+      "title": "Proof",
+      "summary": "Errors, a REPL that survives, golden tests, and the final demo."
     }
   ]
 }
