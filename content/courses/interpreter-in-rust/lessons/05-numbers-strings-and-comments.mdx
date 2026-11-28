@@ -1,0 +1,294 @@
+---
+title: Numbers, Strings, and Comments
+module: scanning
+order: 5
+estMinutes: 35
+checkpoint: interp-ch-05-literals
+objectives:
+  - Scan integer and fractional numbers without swallowing member access
+  - Keep string tokens raw while rejecting unterminated strings
+  - Skip line and block comments without losing line numbers
+---
+
+A language that can only scan punctuation and names cannot run a program.
+This lesson adds the three pieces that make real source text possible: numbers,
+strings, and comments.
+
+Each one has a small lexical rule and one edge case that decides whether the
+scanner is correct. The edge cases are the lesson.
+
+<Why>
+Numbers and strings are where character-level scanning starts to encode
+grammar. A dot is part of a number only when a digit follows it; a quote inside
+a string is only special when it is not escaped; a slash starts a comment only
+when the next character agrees. Encoding these rules in the scanner keeps the
+parser free of character-level lookahead.
+</Why>
+
+## Numbers: digits, then an optional fraction
+
+A number starts with a digit and consumes digits. A dot joins the number only
+when the character after it is also a digit, so `1.5` is one number while `1.`
+is a number followed by a dot.
+
+```rust title="src/scanner.rs"
+    /// Consume a number: digits, then an optional fractional part. A trailing
+    /// dot is a member access, not part of the number.
+    fn number(&mut self, first: char) {
+        let mut lexeme = String::from(first);
+
+        while let Some(ch) = self.peek_char() {
+            if ch.is_ascii_digit() {
+                lexeme.push(ch);
+                self.chars.next();
+            } else {
+                break;
+            }
+        }
+
+        if self.peek_char() == Some('.') {
+            let mut lookahead = self.chars.clone();
+            lookahead.next();
+            if lookahead
+                .peek()
+                .map(|(_, ch)| ch.is_ascii_digit())
+                .unwrap_or(false)
+            {
+                lexeme.push('.');
+                self.chars.next();
+                while let Some(ch) = self.peek_char() {
+                    if ch.is_ascii_digit() {
+                        lexeme.push(ch);
+                        self.chars.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+
+        self.push(TokenKind::Number, &lexeme);
+    }
+```
+
+The lookahead is a **cloned iterator**, not a mutation of the real cursor. That
+is the clean way to ask "what comes after the dot?" without consuming anything.
+If the answer is not a digit, the dot stays in the stream and becomes its own
+token later.
+
+The scanner stores the lexeme as text. It does not parse it into an `f64` yet;
+that happens in the parser, where a malformed number can be reported with the
+right token and line.
+
+<Callout type="gotcha">
+`1.` is not a number. A trailing dot is member access waiting to happen:
+`object.field`. Keeping the dot out of the number is what lets `1.foo` parse as
+a property access instead of a syntax error inside a number.
+</Callout>
+
+## Strings: keep the source, reject the unclosed
+
+A string token keeps its raw source text, quotes and escapes included. The
+scanner's job is to find the closing quote; the parser's job is to turn the raw
+text into a value.
+
+```rust title="src/scanner.rs"
+    /// Strings keep their raw source text (quotes and escapes included); the
+    /// parser decodes them into values. Escaped quotes must not close the string.
+    fn string(&mut self) -> Result<(), LoxError> {
+        let mut lexeme = String::from('"');
+
+        loop {
+            match self.chars.next() {
+                None => {
+                    return Err(LoxError::Scan {
+                        line: self.line,
+                        message: "unterminated string".to_string(),
+                    });
+                }
+                Some((_, '"')) => {
+                    lexeme.push('"');
+                    break;
+                }
+                Some((_, '\\')) => {
+                    lexeme.push('\\');
+                    match self.chars.next() {
+                        Some((_, escaped)) => {
+                            if escaped == '\n' {
+                                self.line += 1;
+                            }
+                            lexeme.push(escaped);
+                        }
+                        None => {
+                            return Err(LoxError::Scan {
+                                line: self.line,
+                                message: "unterminated string".to_string(),
+                            });
+                        }
+                    }
+                }
+                Some((_, '\n')) => {
+                    self.line += 1;
+                    lexeme.push('\n');
+                }
+                Some((_, ch)) => lexeme.push(ch),
+            }
+        }
+
+        self.push(TokenKind::String, &lexeme);
+        Ok(())
+    }
+```
+
+The `\\` arm consumes the escaped character so `\"` cannot close the string.
+It also counts a newline if the escaped character is one. The regular `\n` arm
+counts lines for strings that span lines, so a later error still points at the
+right place.
+
+<Callout type="worth-knowing">
+Keeping the raw lexeme and decoding later is a deliberate split. The scanner
+answers "where does this string end?"; the parser answers "what does this string
+mean?". Each can be tested on its own, and escapes get one implementation
+instead of two.
+</Callout>
+
+## Comments: skip the text, keep the lines
+
+A slash is three things: division, a line comment, or a block comment. The
+scanner checks the next character and chooses.
+
+```rust title="src/scanner.rs"
+    /// `/` starts a line comment, a block comment, or is a division operator.
+    fn slash(&mut self) -> Result<(), LoxError> {
+        if self.matches('/') {
+            while let Some(ch) = self.peek_char() {
+                if ch == '\n' {
+                    break;
+                }
+                self.chars.next();
+            }
+            return Ok(());
+        }
+
+        if self.matches('*') {
+            loop {
+                match self.chars.next() {
+                    None => {
+                        return Err(LoxError::Scan {
+                            line: self.line,
+                            message: "unterminated block comment".to_string(),
+                        });
+                    }
+                    Some((_, '*')) => {
+                        if self.matches('/') {
+                            return Ok(());
+                        }
+                    }
+                    Some((_, '\n')) => self.line += 1,
+                    Some(_) => {}
+                }
+            }
+        }
+
+        self.push(TokenKind::Slash, "/");
+        Ok(())
+    }
+```
+
+A line comment stops before the newline; the main loop then sees the newline
+and increments the line. A block comment consumes newlines itself, so it has to
+count them as it goes. The block comment is not nested: the first closes it.
+That is a deliberate language rule, not an omission.
+
+<Callout type="hint">
+Test `// one\n/* two\nthree */ +` and check that the plus token reports line 3.
+If it reports line 1, the block comment is not counting newlines; if it reports
+line 4, something is counting twice.
+</Callout>
+
+## Dispatch integration
+
+The main dispatch table gains three arms and keeps its shape:
+
+```rust title="src/scanner.rs"
+            '/' => self.slash()?,
+            '"' => self.string()?,
+```
+
+```rust title="src/scanner.rs"
+            ch if ch.is_ascii_digit() => self.number(ch),
+            ch if ch.is_ascii_alphabetic() || ch == '_' => self.identifier(ch),
+```
+
+Order matters: the digit guard comes before the identifier guard, so `42` can
+never be mistaken for a name. The slash arm comes before the generic error arm,
+so division and comments are distinguished before the scanner gives up.
+
+<Diagram
+  code={`flowchart TD
+  Slash["/"] --> Next{Next char}
+  Next -->|"/"| Line[Skip to newline]
+  Next -->|"*"| Block[Skip to */, count lines]
+  Next -->|other| Div[Slash token]`}
+  caption="One character, three meanings: the next character decides."
+/>
+
+## Tests
+
+The literal tests cover the successful shapes and the two failure modes.
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn scans_numbers() {
+        let tokens = scan("123 45.67 1.");
+        assert_eq!(tokens[0].kind, TokenKind::Number);
+        assert_eq!(tokens[0].lexeme, "123");
+        assert_eq!(tokens[1].lexeme, "45.67");
+        assert_eq!(tokens[2].lexeme, "1");
+        assert_eq!(tokens[3].kind, TokenKind::Dot);
+    }
+```
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn keeps_strings_raw_and_handles_escaped_quotes() {
+        let tokens = scan(r#""hello" "a\"b""#);
+        assert_eq!(tokens[0].kind, TokenKind::String);
+        assert_eq!(tokens[0].lexeme, r#""hello""#);
+        assert_eq!(tokens[1].kind, TokenKind::String);
+        assert_eq!(tokens[1].lexeme, r#""a\"b""#);
+    }
+```
+
+The raw string literal `r#"..."#` in the test is doing real work: it lets the
+test contain quotes and backslashes without escaping the test itself.
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn skips_line_and_block_comments() {
+        let tokens = scan("// one\n/* two\nthree */ +");
+        assert_eq!(tokens[0].kind, TokenKind::Plus);
+        assert_eq!(tokens[0].line, 3);
+    }
+```
+
+<Challenge>
+Implement **nested** block comments with a depth counter. A `/*` inside an
+existing block comment increments the depth; `*/` decrements it; the comment
+ends only at depth zero. Before you code, predict what happens to the line count
+for a comment that contains three newlines.
+</Challenge>
+
+<Callout type="hint">
+Keep the depth in a local `usize`. On every `*`, check for `/`; on every `/`,
+check for `*`. Count newlines regardless of depth, because comments can span
+lines at any nesting level.
+</Callout>
+
+<Summary>
+The scanner now reads the three pieces of real source text: numbers with an
+optional fraction, raw strings with escaped quotes, and both comment forms with
+accurate line counting. The checkpoint **interp-ch-05-literals** passes its
+tests. Next, you harden the scanner with a full-program test and precise errors
+before moving to the parser.
+</Summary>
