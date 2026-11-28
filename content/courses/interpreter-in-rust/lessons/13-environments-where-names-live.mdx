@@ -1,0 +1,264 @@
+---
+title: "Environments: Where Names Live"
+module: evaluating
+order: 13
+estMinutes: 40
+checkpoint: interp-ch-13-environments
+objectives:
+  - Represent lexical scopes as chained maps
+  - Define, read, and assign variables through an environment
+  - Implement block scoping with save-and-restore
+---
+
+Expressions produce values, but a language needs somewhere to put values so
+later expressions can find them. That somewhere is an **environment**: a map of
+names for the current scope, plus a link to the enclosing scope.
+
+This lesson adds variables, assignment, and blocks that shadow. It also
+introduces `Rc<RefCell<_>>`, the ownership tool that makes shared mutable scopes
+possible — and that closures will depend on.
+
+<Why>
+A lexical scope is a stack of maps. Looking up a name checks the current map and
+then walks outward; defining a name adds to the current map. This matches how
+humans read code: an inner block can see outer names, but changes inside it
+disappear when the block ends. The linked structure is also exactly what a
+closure captures later.
+</Why>
+
+## The environment type
+
+```rust title="src/environment.rs"
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::value::Value;
+
+pub type EnvRef = Rc<RefCell<Environment>>;
+
+/// A lexical scope: names defined here plus a link to the enclosing scope.
+pub struct Environment {
+    values: HashMap<String, Value>,
+    enclosing: Option<EnvRef>,
+}
+```
+
+Three type choices explain the design:
+
+- `Rc` shares one scope between the interpreter and any closure that captures it.
+- `RefCell` allows mutation through a shared reference, checked at runtime.
+- `Option<EnvRef>` ends the chain at the global scope.
+
+<Callout type="definition">
+A **lexical scope** is the region of source where a name is visible. Environments
+implement scopes at runtime: one map per scope, chained to the scope outside it.
+</Callout>
+
+## Defining, reading, assigning
+
+```rust title="src/environment.rs"
+    pub fn new(enclosing: Option<EnvRef>) -> EnvRef {
+        Rc::new(RefCell::new(Self {
+            values: HashMap::new(),
+            enclosing,
+        }))
+    }
+
+    pub fn define(&mut self, name: &str, value: Value) {
+        self.values.insert(name.to_string(), value);
+    }
+```
+
+`define` always writes to the current scope. That is why `var a = 1;` inside a
+block creates a new `a` instead of overwriting an outer one.
+
+```rust title="src/environment.rs"
+    /// Dynamic lookup, used for globals before the resolver supplies depths.
+    pub fn get(&self, name: &str) -> Option<Value> {
+        if let Some(value) = self.values.get(name) {
+            return Some(value.clone());
+        }
+        self.enclosing
+            .as_ref()
+            .and_then(|enclosing| enclosing.borrow().get(name))
+    }
+
+    pub fn assign(&mut self, name: &str, value: Value) -> bool {
+        if self.values.contains_key(name) {
+            self.values.insert(name.to_string(), value);
+            true
+        } else if let Some(enclosing) = &self.enclosing {
+            enclosing.borrow_mut().assign(name, value)
+        } else {
+            false
+        }
+    }
+```
+
+`get` walks outward and clones the value it finds. `assign` is different: it
+walks outward looking for an **existing** name and returns `false` if none
+exists. Assignment must not create a binding in the wrong scope.
+
+<Callout type="gotcha">
+`assign` returning `bool` is not a shortcut; it is the difference between
+"assigned" and "undefined variable". If it silently defined a new name, a typo in
+an assignment would create a variable instead of failing.
+</Callout>
+
+The `_at` methods are for the resolver:
+
+```rust title="src/environment.rs"
+    /// Lookup at a known lexical distance; the resolver computes the depth.
+    pub fn get_at(&self, distance: usize, name: &str) -> Option<Value> {
+        if distance == 0 {
+            self.values.get(name).cloned()
+        } else {
+            self.enclosing
+                .as_ref()
+                .and_then(|enclosing| enclosing.borrow().get_at(distance - 1, name))
+        }
+    }
+```
+
+For now the interpreter uses name-based `get`/`assign`. Lesson 17 computes
+distances and switches to `get_at`/`assign_at`, which skip the string search at
+runtime.
+
+## Blocks create scopes
+
+```rust title="src/interpreter.rs"
+            Stmt::Block(statements) => {
+                let previous = self.environment.clone();
+                self.environment = Environment::new(Some(previous.clone()));
+                let result = statements
+                    .iter()
+                    .try_for_each(|statement| self.execute(statement));
+                self.environment = previous;
+                result?;
+            }
+```
+
+The `previous` handle is the save point. The new environment encloses it, the
+block's statements run, and the interpreter restores the old scope even if a
+statement fails. That last part matters: an error must not leave the interpreter
+inside a dead block.
+
+<Callout type="worth-knowing">
+`Rc<RefCell<_>>` is the price of shared mutable scopes in Rust. The alternative —
+threading `&mut Environment` through every evaluator method — fights the borrow
+checker the moment a closure captures an outer scope. `RefCell` moves that check
+to runtime; the later closures lesson shows exactly why.
+</Callout>
+
+## Variables and assignment
+
+```rust title="src/interpreter.rs"
+            Stmt::Var { name, initializer } => {
+                let value = match initializer {
+                    Some(expr) => self.evaluate(expr)?,
+                    None => Value::Nil,
+                };
+                self.environment.borrow_mut().define(&name.lexeme, value);
+            }
+```
+
+An absent initializer becomes `nil`. Reading a variable is a chain lookup:
+
+```rust title="src/interpreter.rs"
+            Expr::Variable { name, .. } => {
+                let found = self.environment.borrow().get(&name.lexeme);
+                match found {
+                    Some(value) => Ok(value),
+                    None => Err(self.runtime_error(
+                        name,
+                        format!("undefined variable '{}'", name.lexeme),
+                    )),
+                }
+            }
+```
+
+Assignment evaluates the right side first, then walks outward for an existing
+binding:
+
+```rust title="src/interpreter.rs"
+            Expr::Assign { name, value, .. } => {
+                let value = self.evaluate(value)?;
+                if self
+                    .environment
+                    .borrow_mut()
+                    .assign(&name.lexeme, value.clone())
+                {
+                    Ok(value)
+                } else {
+                    Err(self.runtime_error(
+                        name,
+                        format!("undefined variable '{}'", name.lexeme),
+                    ))
+                }
+            }
+```
+
+<Diagram
+  code={`flowchart LR
+  Global[global: a] --> Block[block: a, b]
+  Block --> Inner[inner block: c]`}
+  caption="Lookup walks right to left; definitions stay in the innermost scope."
+/>
+
+## The CLI and golden tests
+
+The pipeline is unchanged; the interpreter now has an environment. A block demo:
+
+```text
+var a = "global";
+{
+  var a = "block";
+  print a;
+}
+print a;
+```
+
+```text
+block
+global
+```
+
+The inner `var` defines a new binding in the block scope. When the block ends,
+the outer `a` is visible again.
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn uninitialized_variables_are_nil() {
+        assert_eq!(run("var a; print a;").unwrap(), "nil\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn rejects_assignment_to_undefined_variables() {
+        let error = run("missing = 1;").unwrap_err();
+        assert!(error.to_string().contains("undefined variable 'missing'"));
+    }
+```
+
+<Challenge>
+Add a `let` declaration that creates an immutable binding. You will need to store
+a mutability flag next to each value (for example, a small struct in the map) and
+make `assign` refuse immutable names. Before coding, decide whether redefining
+the same name in the same scope should be allowed.
+</Challenge>
+
+<Callout type="hint">
+A `HashMap<String, Binding>` where `Binding` holds `Value` and `bool` is enough.
+`define` creates mutable bindings; a new `define_const` creates immutable ones.
+Assignment should walk outward and only succeed for a mutable binding.
+</Callout>
+
+<Summary>
+You built lexical environments: chained maps with define, get, assign, and
+depth-based access; block scopes that save and restore; variables, assignment, and
+`nil` for uninitialized names. The checkpoint **interp-ch-13-environments**
+passes its variable and shadowing tests. Next, control flow gives those variables
+something to do.
+</Summary>
