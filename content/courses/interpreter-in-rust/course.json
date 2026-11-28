@@ -4,6 +4,7 @@
   "title": "Build an Interpreter in Rust",
   "tagline": "From source text to a working tree-walk interpreter — one tested lesson at a time.",
   "description": "Build a Lox-like interpreter in Rust from scratch: scanner, recursive-descent parser, AST, evaluator, lexical environments with Rc<RefCell<_>>, closures, classes and single inheritance. Every lesson ends with a checkpoint that compiles and passes cargo test.",
+  "hero": "/courses/interpreter-in-rust/hero.png",
   "language": {
     "id": "rust",
     "label": "Rust",

@@ -25,3 +25,5 @@ dist-ssr
 
 # visual QA output
 .screenshots/
+
+dist-ssr/

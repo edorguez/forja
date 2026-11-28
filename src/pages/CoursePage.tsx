@@ -70,6 +70,17 @@ export function CoursePage() {
           </div>
         </header>
 
+        {course.hero ? (
+          <figure className={styles.hero}>
+            <img
+              src={course.hero}
+              alt={`${course.title} course artwork`}
+              width={1600}
+              height={900}
+            />
+          </figure>
+        ) : null}
+
         <div className={styles.layout}>
           <section className={styles.modules} aria-label="Course modules">
             {bundle.intro ? (

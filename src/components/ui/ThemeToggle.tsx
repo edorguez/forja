@@ -1,32 +1,43 @@
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 import styles from "./ThemeToggle.module.scss";
 
 type Theme = "light" | "dark";
 const STORAGE_KEY = "forja:theme";
 
-function currentTheme(): Theme {
+const listeners = new Set<() => void>();
+
+function getSnapshot(): Theme {
+  if (typeof document === "undefined") return "light";
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
-export function ThemeToggle() {
-  const [theme, setTheme] = useState<Theme>(currentTheme);
+function getServerSnapshot(): Theme {
+  return "light";
+}
 
-  function toggle() {
-    const next: Theme = theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    try {
-      localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // storage blocked: the session still switches
-    }
-    setTheme(next);
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function applyTheme(next: Theme) {
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem(STORAGE_KEY, next);
+  } catch {
+    // storage blocked: the session still switches
   }
+  listeners.forEach((listener) => listener());
+}
+
+export function ThemeToggle() {
+  const theme = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   return (
     <button
       type="button"
       className={styles.toggle}
-      onClick={toggle}
+      onClick={() => applyTheme(theme === "dark" ? "light" : "dark")}
       aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
       title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
     >

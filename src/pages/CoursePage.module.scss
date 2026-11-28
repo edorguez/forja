@@ -134,6 +134,23 @@
   padding-top: 2rem;
 }
 
+.hero {
+  margin: 1.4rem 0 0;
+  border: var(--border);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+  box-shadow: var(--shadow-hard);
+  overflow: hidden;
+
+  img {
+    display: block;
+    width: 100%;
+    height: clamp(220px, 30vw, 360px);
+    object-fit: cover;
+    object-position: center;
+  }
+}
+
 .modules {
   display: flex;
   flex-direction: column;

@@ -205,6 +205,33 @@ export function getLesson(courseSlug: string, lessonSlug: string) {
   };
 }
 
+/**
+ * Loads the component for the current URL before hydration. This keeps the
+ * prerendered lesson body in place instead of replacing it with a loading state.
+ */
+export async function preloadCurrentRoute(): Promise<void> {
+  if (typeof window === "undefined") return;
+  const path = window.location.pathname;
+
+  const lessonMatch = /\/courses\/([^/]+)\/lessons\/([^/]+)\/?$/.exec(path);
+  if (lessonMatch) {
+    const found = getLesson(lessonMatch[1], lessonMatch[2]);
+    if (found && !found.lesson.component) {
+      found.lesson.component = await found.lesson.load();
+    }
+    return;
+  }
+
+  const docMatch = /\/courses\/([^/]+)\/(intro|conclusion)\/?$/.exec(path);
+  if (docMatch) {
+    const bundle = getCourse(docMatch[1]);
+    const entry = docMatch[2] === "intro" ? bundle?.intro : bundle?.conclusion;
+    if (entry && !entry.component) {
+      entry.component = await entry.load();
+    }
+  }
+}
+
 export type LessonGroup = { module: CourseModule; lessons: LessonEntry[] };
 
 export function groupLessons(bundle: CourseBundle): LessonGroup[] {

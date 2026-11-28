@@ -36,6 +36,10 @@ export const courseSchema = z
     title: z.string().min(3).max(120),
     tagline: z.string().min(3).max(200),
     description: z.string().max(1000).optional(),
+    hero: z
+      .string()
+      .regex(/^\/courses\/[a-z0-9-]+\/[a-z0-9-]+\.(png|jpe?g|webp|svg)$/)
+      .optional(),
     language: languageSchema,
     level: z.enum(["beginner", "intermediate", "advanced"]),
     prerequisites: z.array(z.string().min(2).max(120)).min(1),

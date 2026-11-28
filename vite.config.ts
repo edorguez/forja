@@ -9,6 +9,7 @@ import { lessonMetaPlugin } from "./vite-plugins/lesson-meta.ts";
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: process.env.VITE_BASE_PATH ?? "/",
   plugins: [
     lessonMetaPlugin(),
     {

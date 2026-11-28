@@ -54,7 +54,7 @@ export function getSnapshot(): ProgressState {
 }
 
 export function useProgress(): ProgressState {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribe, getSnapshot, () => EMPTY);
 }
 
 export function lessonKey(courseSlug: string, lessonSlug: string): string {

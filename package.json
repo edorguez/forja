@@ -5,15 +5,18 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "npm run build:client && npm run build:ssr && npm run prerender",
     "lint": "oxlint",
     "test": "vitest run",
-    "validate:content": "vitest run src/lib/content.test.ts",
     "validate:content": "vitest run src/lib/content.test.ts",
     "check": "npm run lint && npm test && npm run build",
     "screenshots": "node scripts/screenshots.mjs",
     "test:watch": "vitest",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:client": "tsc -b && vite build",
+    "build:ssr": "vite build --ssr src/entry-server.tsx --outDir dist-ssr",
+    "prerender": "node scripts/prerender.mjs",
+    "share-cards": "node scripts/share-cards.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
