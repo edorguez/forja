@@ -1,5 +1,8 @@
 # Forja
 
+[![CI](https://github.com/edorguez/forja/actions/workflows/ci.yml/badge.svg)](https://github.com/edorguez/forja/actions/workflows/ci.yml)
+[![Deploy](https://github.com/edorguez/forja/actions/workflows/deploy.yml/badge.svg)](https://github.com/edorguez/forja/actions/workflows/deploy.yml)
+
 **Learn by building.** Free, project-based courses that teach you to build the
 real thing — an interpreter today, compilers, emulators, and databases next.
 
@@ -47,10 +50,17 @@ npm run share-cards      # regenerate per-lesson OG images (Playwright)
 
 ## Deployment (GitHub Pages)
 
-The workflow in `.github/workflows/deploy.yml` builds with
-`VITE_BASE_PATH=/forja/` and publishes `dist/` through GitHub Pages.
+Two workflows live in `.github/`:
 
-One-time setup: **Settings → Pages → Source: GitHub Actions**.
+- **`ci.yml`** — runs on pull requests: site lint/tests/build/prerender plus `cargo test`.
+- **`deploy.yml`** — runs on `main`: builds, verifies, prerenders, uploads the Pages artifact, and deploys.
+
+The deploy workflow uses `actions/configure-pages` to derive the Pages base path
+and URL, so it is not hardcoded to a repository name. It also enables Pages with
+GitHub Actions as the source if it is not configured yet.
+
+One-time setup (already done for this repo): **Settings → Pages → Source: GitHub
+Actions**.
 
 Local production build:
 

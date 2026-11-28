@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -16,29 +14,57 @@ concurrency:
 
 jobs:
   build:
+    name: Build and verify
     runs-on: ubuntu-latest
-    env:
-      VITE_BASE_PATH: /forja/
-      SITE_URL: https://edorguez.github.io/forja
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run check
-      - run: cargo test --manifest-path projects/interpreter-in-rust/Cargo.toml
-      - uses: actions/upload-pages-artifact@v3
+
+      - name: Configure Pages
+        id: pages
+        uses: actions/configure-pages@v6
+        with:
+          enablement: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint, test, build and prerender
+        run: npm run check
+        env:
+          VITE_BASE_PATH: ${{ format('{0}/', steps.pages.outputs.base_path) }}
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+
+      - name: Test the interpreter
+        run: cargo test --locked --manifest-path projects/interpreter-in-rust/Cargo.toml
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+          include-hidden-files: true
 
   deploy:
+    name: Deploy
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
