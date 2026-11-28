@@ -1,0 +1,277 @@
+---
+title: The Shape of a Token
+module: getting-started
+order: 2
+estMinutes: 25
+checkpoint: interp-ch-02-tokens
+objectives:
+  - Define the token vocabulary the language will use
+  - Explain why a token carries its kind, lexeme, and line
+  - Recognize keywords without treating every word as reserved
+---
+
+The scanner's job is to turn characters into **tokens**. Before writing that
+scanner, the language needs a vocabulary: every kind of token it will ever
+produce, and the shape each token travels in.
+
+This lesson defines that vocabulary. Nothing is scanned yet, but by the end you
+will have the exact interface every later stage consumes.
+
+<Why>
+The parser should never have to ask "is this the word `if` or an identifier that
+happens to be spelled `if`?" That question belongs to the scanner, and its answer
+belongs in the token's kind. Fixing the vocabulary first keeps the scanner,
+parser, and interpreter from inventing competing notions of what a token is.
+</Why>
+
+<Callout type="definition">
+A **token** is the smallest unit of meaning in the language. It records three
+things: its **kind** (what it is), its **lexeme** (the exact source text that
+produced it), and its **line** (where it came from, for error messages).
+</Callout>
+
+## One enum for the whole vocabulary
+
+Punctuation, operators, literals, and keywords all live in the same enum. This
+is deliberate: keywords are not a special case the parser has to detect later.
+
+```rust title="src/token.rs"
+/// Every lexical category the language knows about.
+///
+/// Keywords live in the same enum as punctuation so the parser never has to
+/// ask "is this an identifier that happens to spell `if`?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TokenKind {
+    LeftParen,
+    RightParen,
+    LeftBrace,
+    RightBrace,
+    Comma,
+    Dot,
+    Minus,
+    Plus,
+    Semicolon,
+    Slash,
+    Star,
+
+    Bang,
+    BangEqual,
+    Equal,
+    EqualEqual,
+    Greater,
+    GreaterEqual,
+    Less,
+    LessEqual,
+
+    Identifier,
+    String,
+    Number,
+
+    And,
+    Class,
+    Else,
+    False,
+    Fun,
+    For,
+    If,
+    Nil,
+    Or,
+    Print,
+    Return,
+    Super,
+    This,
+    True,
+    Var,
+    While,
+
+    Eof,
+}
+```
+
+Read the groups: single characters, one- and two-character operators, literal
+and identifier kinds, then keywords, then the end-of-file marker. The blank
+lines are part of the lesson: they make the vocabulary scannable.
+
+`TokenKind` derives `Copy` because it is a small, fieldless enum. Copying a kind
+is free, and it means the scanner can hand the same kind to several tokens
+without cloning anything.
+
+<Callout type="worth-knowing">
+`#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]` is five derive macros in
+one line. `Eq` and `Hash` let token kinds become map keys later (the parser will
+use them for lookahead tables); `Copy` is what makes the scanner's `matches`
+helpers cheap. Derives are ordinary macros — you will write your own
+`macro_rules!` in the final lesson.
+</Callout>
+
+## Keywords are recognized once
+
+An identifier is just a sequence of letters; a keyword is an identifier the
+language reserved first. The scanner finishes the whole word, then asks this
+function whether it is reserved:
+
+```rust title="src/token.rs"
+impl TokenKind {
+    /// Map a scanned lexeme to its keyword token, if it is reserved.
+    pub fn keyword(text: &str) -> Option<Self> {
+        Some(match text {
+            "and" => Self::And,
+            "class" => Self::Class,
+            "else" => Self::Else,
+            "false" => Self::False,
+            "for" => Self::For,
+            "fun" => Self::Fun,
+            "if" => Self::If,
+            "nil" => Self::Nil,
+            "or" => Self::Or,
+            "print" => Self::Print,
+            "return" => Self::Return,
+            "super" => Self::Super,
+            "this" => Self::This,
+            "true" => Self::True,
+            "var" => Self::Var,
+            "while" => Self::While,
+            _ => return None,
+        })
+    }
+}
+```
+
+Returning `Option<Self>` is the important part: `None` means "this is an
+ordinary identifier", not "this is an error". The scanner will use it like this:
+
+```text
+let kind = TokenKind::keyword(&lexeme).unwrap_or(TokenKind::Identifier);
+```
+
+<Callout type="gotcha">
+`if` is a keyword; `iff` is an identifier. The difference is not spelling
+similarity — it is the exact finished word. That is why the scanner must consume
+the whole identifier *before* calling `keyword`, never character by character.
+</Callout>
+
+## The token itself
+
+The kind alone is not enough. Error messages need the original text and line,
+and the interpreter will eventually need string and number values.
+
+```rust title="src/token.rs"
+/// A token is the smallest unit of meaning: kind, exact source text, line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub lexeme: String,
+    pub line: usize,
+}
+
+impl Token {
+    pub fn new(kind: TokenKind, lexeme: impl Into<String>, line: usize) -> Self {
+        Self {
+            kind,
+            lexeme: lexeme.into(),
+            line,
+        }
+    }
+}
+
+impl fmt::Display for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.lexeme)
+    }
+}
+```
+
+Three details are worth slowing down for:
+
+- `Token` derives `Clone` but not `Copy`: it owns a `String`, so copying it
+  means allocating. The scanner clones tokens only when the parser needs to
+  keep one.
+- `impl Into<String>` in `new` accepts both `&str` and `String`. Callers can pass
+  literals for punctuation and owned strings for identifiers without caring
+  which type the constructor wants.
+- `Display` prints the lexeme, which makes parser errors read naturally:
+  `unexpected token ';'`.
+
+<Diagram
+  code={`flowchart LR
+  Source["let answer = 42;"] --> Scanner
+  Scanner --> Token
+  Token --> Kind["kind: Let"]
+  Token --> Lexeme["lexeme: let"]
+  Token --> Line["line: 1"]`}
+  caption="One source fragment becomes one token with three fields."
+/>
+
+For the line `let answer = 42;` the scanner will eventually produce four kind
+groups: `Let`, `Identifier("answer")`, `Equal`, `Number("42")`, then
+`Semicolon`. The lexeme is what the source actually said; the kind is what the
+language decided it means.
+
+## Wiring the module
+
+The library exposes the vocabulary so the scanner and parser can share it:
+
+```rust title="src/lib.rs"
+pub mod error;
+pub mod token;
+
+pub use error::LoxError;
+pub use token::{Token, TokenKind};
+```
+
+`run` still echoes its input at this checkpoint — that is the same pipeline
+stub from lesson 1. The vocabulary is the new part.
+
+## Tests make the contract executable
+
+Four tests pin down the rules that matter: keywords are recognized, non-keywords
+are not, token equality includes all three fields, and display prints the
+lexeme.
+
+```rust title="src/token.rs"
+    #[test]
+    fn keywords_are_recognized() {
+        assert_eq!(TokenKind::keyword("class"), Some(TokenKind::Class));
+        assert_eq!(TokenKind::keyword("super"), Some(TokenKind::Super));
+    }
+```
+
+```rust title="src/token.rs"
+    #[test]
+    fn tokens_compare_by_kind_lexeme_and_line() {
+        let token = Token::new(TokenKind::Identifier, "answer", 3);
+        assert_eq!(token, Token::new(TokenKind::Identifier, "answer", 3));
+        assert_ne!(token, Token::new(TokenKind::Identifier, "answer", 4));
+    }
+```
+
+The equality test is the one readers skip. It proves that two tokens with the
+same spelling but different lines are different tokens — exactly what you want
+when a parser reports an error on line 7 rather than line 3.
+
+<Challenge>
+Add a `Token::eof(line)` constructor:
+
+```rust
+pub fn eof(line: usize) -> Self {
+    Self::new(TokenKind::Eof, "", line)
+}
+```
+
+Write a test for it. Before running the test, predict what the EOF lexeme should
+be and why an empty string is better than the literal text `"<eof>"`.
+</Challenge>
+
+<Callout type="hint">
+EOF has no source text to preserve. An empty lexeme keeps `Display` honest and
+forces diagnostics to use the kind. The scanner will use `Token::eof(self.line)`
+in the next lesson, so the line must be the line the scanner is currently on.
+</Callout>
+
+<Summary>
+You defined the language's token vocabulary and the token's three fields. The
+scanner now has a target to produce and the parser has a contract to consume;
+keywords are already distinguishable from identifiers. The checkpoint
+**interp-ch-02-tokens** passes its tests. Next, you make the scanner walk the
+source and emit this vocabulary for real.
+</Summary>
