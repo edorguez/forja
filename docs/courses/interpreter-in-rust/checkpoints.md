@@ -12,3 +12,4 @@
 | interp-ch-08-expressions | cargo test | 33 passed | recursive descent: primary/unary/factor | `src/parser.rs`, `Parser`, `parse_expression` |
 | interp-ch-09-precedence | cargo test | 37 passed | equality, comparison, term, factor | `src/parser.rs`, `equality`, `comparison`, `term` |
 | interp-ch-10-statements | cargo test | 41 passed | var, print, blocks, expression statements | `src/parser.rs`, `declaration`, `statement`, `block` |
+| interp-ch-11-assignment | cargo test | 45 passed | assignment + target validation | `src/parser.rs`, `assignment`, `Expr::Assign` |

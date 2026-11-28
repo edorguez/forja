@@ -88,7 +88,28 @@ impl Parser {
     }
 
     fn expression(&mut self) -> Result<Expr, LoxError> {
-        self.equality()
+        self.assignment()
+    }
+
+    fn assignment(&mut self) -> Result<Expr, LoxError> {
+        let expr = self.equality()?;
+
+        if self.matches(&[TokenKind::Equal]) {
+            let equals = self.previous();
+            let value = self.assignment()?;
+
+            if let Expr::Variable { name, id } = expr {
+                return Ok(Expr::Assign {
+                    name,
+                    value: Box::new(value),
+                    id,
+                });
+            }
+
+            return Err(self.error(&equals, "invalid assignment target"));
+        }
+
+        Ok(expr)
     }
 
     fn equality(&mut self) -> Result<Expr, LoxError> {
@@ -406,5 +427,30 @@ mod tests {
         let tokens = scanner::scan_tokens("{ var a = 1;").unwrap();
         let error = Parser::new(tokens).parse().unwrap_err();
         assert!(error.to_string().contains("expect '}' after block"));
+    }
+
+    #[test]
+    fn parses_assignment() {
+        let statements = parse_program("var a = 1; a = a + 1;");
+        assert_eq!(statements[1].to_sexpr(), "(= a (+ a 1))");
+    }
+
+    #[test]
+    fn assignment_is_right_associative() {
+        let statements = parse_program("a = b = 2;");
+        assert_eq!(statements[0].to_sexpr(), "(= a (= b 2))");
+    }
+
+    #[test]
+    fn assignment_binds_looser_than_arithmetic() {
+        let statements = parse_program("a = 1 + 2 * 3;");
+        assert_eq!(statements[0].to_sexpr(), "(= a (+ 1 (* 2 3)))");
+    }
+
+    #[test]
+    fn rejects_an_invalid_assignment_target() {
+        let tokens = scanner::scan_tokens("1 = 2;").unwrap();
+        let error = Parser::new(tokens).parse().unwrap_err();
+        assert!(error.to_string().contains("invalid assignment target"));
     }
 }
