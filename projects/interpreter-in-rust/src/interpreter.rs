@@ -140,9 +140,31 @@ impl Interpreter {
                 };
                 Ok(Flow::Return(value))
             }
-            Stmt::Class { name, methods, .. } => {
-                let mut method_map = HashMap::new();
+            Stmt::Class {
+                name,
+                superclass,
+                methods,
+            } => {
+                let superclass = match superclass {
+                    Some(expr) => match self.evaluate(expr)? {
+                        Value::Class(class) => Some(class),
+                        _ => {
+                            return Err(self.runtime_error(name, "superclass must be a class"));
+                        }
+                    },
+                    None => None,
+                };
 
+                let previous = self.environment.clone();
+                if let Some(superclass) = &superclass {
+                    let with_super = Environment::new(Some(previous.clone()));
+                    with_super
+                        .borrow_mut()
+                        .define("super", Value::Class(superclass.clone()));
+                    self.environment = with_super;
+                }
+
+                let mut method_map = HashMap::new();
                 for method in methods {
                     let function = LoxFunction {
                         declaration: method.clone(),
@@ -152,12 +174,14 @@ impl Interpreter {
                     method_map.insert(method.name.lexeme.clone(), Rc::new(function));
                 }
 
+                self.environment = previous.clone();
+
                 let class = Rc::new(LoxClass {
                     name: name.lexeme.clone(),
-                    superclass: None,
+                    superclass,
                     methods: method_map,
                 });
-                self.environment
+                previous
                     .borrow_mut()
                     .define(&name.lexeme, Value::Class(class));
                 Ok(Flow::Normal)
@@ -310,8 +334,32 @@ impl Interpreter {
                     None => Err(self.runtime_error(keyword, "cannot use 'this' outside a method")),
                 }
             }
-            Expr::Super { keyword, .. } => {
-                Err(self.runtime_error(keyword, "cannot use 'super' outside a class"))
+            Expr::Super {
+                keyword,
+                method,
+                id,
+            } => {
+                let distance = self.locals.get(id).copied();
+                let (superclass, instance) = match distance {
+                    Some(distance) => (
+                        self.environment.borrow().get_at(distance, "super"),
+                        self.environment.borrow().get_at(distance - 1, "this"),
+                    ),
+                    None => (None, None),
+                };
+
+                match (superclass, instance) {
+                    (Some(Value::Class(superclass)), Some(Value::Instance(instance))) => {
+                        match superclass.find_method(&method.lexeme) {
+                            Some(found) => Ok(Value::Function(Rc::new(found.bind(&instance)))),
+                            None => Err(self.runtime_error(
+                                method,
+                                format!("undefined property '{}'", method.lexeme),
+                            )),
+                        }
+                    }
+                    _ => Err(self.runtime_error(keyword, "cannot use 'super' outside a class")),
+                }
             }
         }
     }
@@ -815,5 +863,59 @@ print p.x;
     fn initializers_cannot_return_a_value() {
         let error = run("class Foo { init() { return 1; } }").unwrap_err();
         assert!(error.to_string().contains("can't return a value"));
+    }
+
+    #[test]
+    fn inherits_methods() {
+        let source = r#"
+class Animal { speak() { return "..."; } }
+class Dog < Animal {}
+print Dog().speak();
+"#;
+        assert_eq!(run(source).unwrap(), "...\n");
+    }
+
+    #[test]
+    fn overrides_methods() {
+        let source = r#"
+class Animal { speak() { return "..."; } }
+class Dog < Animal { speak() { return "Woof"; } }
+print Dog().speak();
+"#;
+        assert_eq!(run(source).unwrap(), "Woof\n");
+    }
+
+    #[test]
+    fn super_calls_the_parent_method() {
+        let source = r#"
+class A { method() { return "A"; } }
+class B < A {
+  method() { return super.method() + "B"; }
+}
+print B().method();
+"#;
+        assert_eq!(run(source).unwrap(), "AB\n");
+    }
+
+    #[test]
+    fn subclasses_inherit_initializers() {
+        let source = r#"
+class A { init(x) { this.x = x; } }
+class B < A {}
+print B(3).x;
+"#;
+        assert_eq!(run(source).unwrap(), "3\n");
+    }
+
+    #[test]
+    fn rejects_a_non_class_superclass() {
+        let error = run("var a = 1; class B < a {}").unwrap_err();
+        assert!(error.to_string().contains("superclass must be a class"));
+    }
+
+    #[test]
+    fn super_outside_a_subclass_is_a_resolve_error() {
+        let error = run("class A { m() { return super.m(); } }").unwrap_err();
+        assert!(error.to_string().contains("no superclass"));
     }
 }

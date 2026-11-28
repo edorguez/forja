@@ -1,0 +1,17 @@
+class Animal {
+  speak() {
+    return "...";
+  }
+}
+
+class Dog < Animal {
+  speak() {
+    return "Woof";
+  }
+}
+
+class Puppy < Dog {}
+
+print Animal().speak();
+print Dog().speak();
+print Puppy().speak();

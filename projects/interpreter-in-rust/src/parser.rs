@@ -52,6 +52,18 @@ impl Parser {
 
     fn class_declaration(&mut self) -> Result<Stmt, LoxError> {
         let name = self.consume(TokenKind::Identifier, "expect class name")?;
+
+        let superclass = if self.matches(&[TokenKind::Less]) {
+            let superclass_name =
+                self.consume(TokenKind::Identifier, "expect superclass name")?;
+            Some(Expr::Variable {
+                name: superclass_name,
+                id: self.fresh_id(),
+            })
+        } else {
+            None
+        };
+
         self.consume(TokenKind::LeftBrace, "expect '{' before class body")?;
 
         let mut methods = Vec::new();
@@ -65,7 +77,7 @@ impl Parser {
         self.consume(TokenKind::RightBrace, "expect '}' after class body")?;
         Ok(Stmt::Class {
             name,
-            superclass: None,
+            superclass,
             methods,
         })
     }
@@ -464,6 +476,19 @@ impl Parser {
             return Ok(Expr::Variable { name, id });
         }
 
+        if self.matches(&[TokenKind::Super]) {
+            let keyword = self.previous();
+            self.consume(TokenKind::Dot, "expect '.' after 'super'")?;
+            let method =
+                self.consume(TokenKind::Identifier, "expect superclass method name")?;
+            let id = self.fresh_id();
+            return Ok(Expr::Super {
+                keyword,
+                method,
+                id,
+            });
+        }
+
         if self.matches(&[TokenKind::This]) {
             let keyword = self.previous();
             let id = self.fresh_id();
@@ -772,5 +797,18 @@ mod tests {
             statements[0].to_sexpr(),
             "(class Foo (method () (return this)))"
         );
+    }
+
+    #[test]
+    fn parses_inheritance() {
+        let statements = parse_program("class Dog < Animal {}");
+        assert_eq!(statements[0].to_sexpr(), "(class Dog < Animal)");
+    }
+
+    #[test]
+    fn parses_super_calls() {
+        let statements =
+            parse_program("class B < A { m() { return super.m(); } }");
+        assert!(statements[0].to_sexpr().contains("(call (super m))"));
     }
 }
