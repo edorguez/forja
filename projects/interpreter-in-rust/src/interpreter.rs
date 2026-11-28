@@ -56,8 +56,21 @@ impl Interpreter {
                 };
                 self.environment.borrow_mut().define(&name.lexeme, value);
             }
-            Stmt::If { .. } | Stmt::While { .. } => {
-                return Err(self.runtime_error_at(0, "control flow is not available yet"));
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                if self.evaluate(condition)?.is_truthy() {
+                    self.execute(then_branch)?;
+                } else if let Some(else_branch) = else_branch {
+                    self.execute(else_branch)?;
+                }
+            }
+            Stmt::While { condition, body } => {
+                while self.evaluate(condition)?.is_truthy() {
+                    self.execute(body)?;
+                }
             }
             Stmt::Function(_) | Stmt::Return { .. } | Stmt::Class { .. } => {
                 return Err(self.runtime_error_at(0, "this statement is not available yet"));
@@ -120,8 +133,22 @@ impl Interpreter {
                     ))
                 }
             }
-            Expr::Logical { operator, .. } => {
-                Err(self.runtime_error(operator, "logical operators arrive with control flow"))
+            Expr::Logical {
+                left,
+                operator,
+                right,
+            } => {
+                let left = self.evaluate(left)?;
+                let short_circuits = match operator.kind {
+                    TokenKind::Or => left.is_truthy(),
+                    TokenKind::And => !left.is_truthy(),
+                    _ => false,
+                };
+                if short_circuits {
+                    Ok(left)
+                } else {
+                    self.evaluate(right)
+                }
             }
             Expr::Call { paren, .. } => {
                 Err(self.runtime_error(paren, "can only call functions and classes"))
@@ -287,5 +314,52 @@ print a;
     fn rejects_assignment_to_undefined_variables() {
         let error = run("missing = 1;").unwrap_err();
         assert!(error.to_string().contains("undefined variable 'missing'"));
+    }
+
+    #[test]
+    fn executes_if_else() {
+        assert_eq!(
+            run("if (true) print \"yes\"; else print \"no\";").unwrap(),
+            "yes\n"
+        );
+        assert_eq!(
+            run("if (false) print \"yes\"; else print \"no\";").unwrap(),
+            "no\n"
+        );
+    }
+
+    #[test]
+    fn executes_while_loops() {
+        let source = r#"
+var i = 0;
+while (i < 3) {
+  print i;
+  i = i + 1;
+}
+"#;
+        assert_eq!(run(source).unwrap(), "0\n1\n2\n");
+    }
+
+    #[test]
+    fn executes_for_loops() {
+        let source = r#"
+var sum = 0;
+for (var i = 1; i <= 5; i = i + 1) {
+  sum = sum + i;
+}
+print sum;
+"#;
+        assert_eq!(run(source).unwrap(), "15\n");
+    }
+
+    #[test]
+    fn logical_operators_short_circuit() {
+        assert_eq!(run("print true or missing;").unwrap(), "true\n");
+        assert_eq!(run("print false and missing;").unwrap(), "false\n");
+    }
+
+    #[test]
+    fn zero_is_truthy() {
+        assert_eq!(run("if (0) print \"truthy\";").unwrap(), "truthy\n");
     }
 }

@@ -15,3 +15,4 @@
 | interp-ch-11-assignment | cargo test | 45 passed | assignment + target validation | `src/parser.rs`, `assignment`, `Expr::Assign` |
 | interp-ch-12-evaluator | cargo test | 52 unit + 1 golden | values + tree-walk evaluator | `src/value.rs`, `src/interpreter.rs`, `Value`, `Interpreter` |
 | interp-ch-13-environments | cargo test | 58 unit + 4 golden | lexical environments + assignment | `src/environment.rs`, `Environment`, `EnvRef` |
+| interp-ch-14-control-flow | cargo test | 67 unit + 5 golden | if/while/for + short-circuit logic | `src/parser.rs`, `if_statement`, `while_statement`, `for_statement` |

@@ -43,13 +43,97 @@ impl Parser {
     }
 
     fn statement(&mut self) -> Result<Stmt, LoxError> {
+        if self.matches(&[TokenKind::For]) {
+            return self.for_statement();
+        }
+        if self.matches(&[TokenKind::If]) {
+            return self.if_statement();
+        }
         if self.matches(&[TokenKind::Print]) {
             return self.print_statement();
+        }
+        if self.matches(&[TokenKind::While]) {
+            return self.while_statement();
         }
         if self.matches(&[TokenKind::LeftBrace]) {
             return self.block();
         }
         self.expression_statement()
+    }
+
+    fn if_statement(&mut self) -> Result<Stmt, LoxError> {
+        self.consume(TokenKind::LeftParen, "expect '(' after 'if'")?;
+        let condition = self.expression()?;
+        self.consume(TokenKind::RightParen, "expect ')' after if condition")?;
+
+        let then_branch = Box::new(self.statement()?);
+        let else_branch = if self.matches(&[TokenKind::Else]) {
+            Some(Box::new(self.statement()?))
+        } else {
+            None
+        };
+
+        Ok(Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        })
+    }
+
+    fn while_statement(&mut self) -> Result<Stmt, LoxError> {
+        self.consume(TokenKind::LeftParen, "expect '(' after 'while'")?;
+        let condition = self.expression()?;
+        self.consume(TokenKind::RightParen, "expect ')' after while condition")?;
+        let body = Box::new(self.statement()?);
+        Ok(Stmt::While { condition, body })
+    }
+
+    /// A `for` is sugar over a block + while. Desugaring here keeps the
+    /// interpreter small: it never needs a `for` case.
+    fn for_statement(&mut self) -> Result<Stmt, LoxError> {
+        self.consume(TokenKind::LeftParen, "expect '(' after 'for'")?;
+
+        let initializer = if self.matches(&[TokenKind::Semicolon]) {
+            None
+        } else if self.matches(&[TokenKind::Var]) {
+            Some(self.var_declaration()?)
+        } else {
+            Some(self.expression_statement()?)
+        };
+
+        let condition = if !self.check(TokenKind::Semicolon) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        self.consume(
+            TokenKind::Semicolon,
+            "expect ';' after loop condition",
+        )?;
+
+        let increment = if !self.check(TokenKind::RightParen) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        self.consume(TokenKind::RightParen, "expect ')' after for clauses")?;
+
+        let mut body = self.statement()?;
+        if let Some(increment) = increment {
+            body = Stmt::Block(vec![body, Stmt::Expression(increment)]);
+        }
+
+        let condition = condition.unwrap_or(Expr::Literal(Literal::Bool(true)));
+        body = Stmt::While {
+            condition,
+            body: Box::new(body),
+        };
+
+        if let Some(initializer) = initializer {
+            body = Stmt::Block(vec![initializer, body]);
+        }
+
+        Ok(body)
     }
 
     fn block(&mut self) -> Result<Stmt, LoxError> {
@@ -92,7 +176,7 @@ impl Parser {
     }
 
     fn assignment(&mut self) -> Result<Expr, LoxError> {
-        let expr = self.equality()?;
+        let expr = self.or()?;
 
         if self.matches(&[TokenKind::Equal]) {
             let equals = self.previous();
@@ -107,6 +191,38 @@ impl Parser {
             }
 
             return Err(self.error(&equals, "invalid assignment target"));
+        }
+
+        Ok(expr)
+    }
+
+    fn or(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.and()?;
+
+        while self.matches(&[TokenKind::Or]) {
+            let operator = self.previous();
+            let right = self.and()?;
+            expr = Expr::Logical {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+
+    fn and(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.equality()?;
+
+        while self.matches(&[TokenKind::And]) {
+            let operator = self.previous();
+            let right = self.equality()?;
+            expr = Expr::Logical {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
         }
 
         Ok(expr)
@@ -452,5 +568,31 @@ mod tests {
         let tokens = scanner::scan_tokens("1 = 2;").unwrap();
         let error = Parser::new(tokens).parse().unwrap_err();
         assert!(error.to_string().contains("invalid assignment target"));
+    }
+
+    #[test]
+    fn parses_if_else() {
+        let statements = parse_program("if (true) print 1; else print 2;");
+        assert_eq!(statements[0].to_sexpr(), "(if true (print 1) (print 2))");
+    }
+
+    #[test]
+    fn parses_while() {
+        let statements = parse_program("while (i < 3) print i;");
+        assert_eq!(statements[0].to_sexpr(), "(while (< i 3) (print i))");
+    }
+
+    #[test]
+    fn desugars_for_into_a_block_and_while() {
+        let statements = parse_program("for (var i = 0; i < 3; i = i + 1) print i;");
+        let sexpr = statements[0].to_sexpr();
+        assert!(sexpr.starts_with("(block (var i 0) (while (< i 3)"));
+        assert!(sexpr.contains("(= i (+ i 1))"));
+    }
+
+    #[test]
+    fn logical_operators_bind_looser_than_equality() {
+        let statements = parse_program("a = true or false;");
+        assert_eq!(statements[0].to_sexpr(), "(= a (or true false))");
     }
 }
