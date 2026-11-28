@@ -1,0 +1,59 @@
+---
+title: The Token Stream
+module: scanning
+order: 1
+estMinutes: 25
+checkpoint: ch-01-scanner
+objectives:
+  - Define the token types a Lox scanner must emit
+  - Build a scanner that turns source text into tokens
+  - Test the scanner against comments, strings and numbers
+---
+
+# The Token Stream
+
+Every interpreter starts with the same problem: the machine only understands
+bytes, but your language has meaning. The **scanner** is where that gap first
+closes.
+
+<Why>
+We scan before we parse because parsing is easier to reason about when it never
+has to think about characters. One token stream, one grammar.
+</Why>
+
+<Callout type="definition">
+A **token** is the smallest unit of meaning in your language: a keyword, an
+identifier, a number, or a punctuation mark.
+</Callout>
+
+<CodeBlock file="src/scanner.rs" highlight="4-7">
+```rust
+pub struct Token {
+    pub kind: TokenKind,
+    pub lexeme: String,
+    pub line: usize,
+}
+```
+</CodeBlock>
+
+<Diagram type="mermaid">
+```mermaid
+flowchart LR
+  Source[Source text] --> Scanner --> Tokens[Token stream]
+```
+</Diagram>
+
+<Callout type="gotcha">
+Rust's `char` is a Unicode scalar value, not a byte. Index the source as bytes
+only when you guarantee ASCII — otherwise slice on character boundaries.
+</Callout>
+
+<Challenge>
+Add block comments (`/* ... */`) to the scanner. Predict what happens to the
+line count before you run the tests.
+</Challenge>
+
+<Summary>
+You built the token stream every later stage consumes. The checkpoint
+**ch-01-scanner** compiles and its tests pass.
+</Summary>

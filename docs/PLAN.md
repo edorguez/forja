@@ -124,7 +124,9 @@ Authoring discipline: mattpocock `writing-for-agents` + `SKILL-MECHANICS` — co
 
 ## 5. Course schema (the contract, v1)
 
-`course.json` (zod-validated at build time):
+**Design rule: lessons are the source of truth.** `course.json` holds course + module metadata only; each lesson's MDX frontmatter declares its `module` and `order` — no duplicated lesson list to drift.
+
+`course.json` (canonical: `schema/course.schema.json`; runtime: `src/lib/schema.ts`):
 
 ```jsonc
 {
@@ -132,21 +134,20 @@ Authoring discipline: mattpocock `writing-for-agents` + `SKILL-MECHANICS` — co
   "slug": "interpreter-in-rust",
   "title": "Build an Interpreter in Rust",
   "tagline": "…",
-  "language": { "id": "rust", "label": "Rust", "icon": "/icons/rust.svg", "accentVar": "--accent-course" },
+  "language": { "id": "rust", "label": "Rust", "icon": "/icons/rust.svg", "accent": "#DE6E2E" },
   "level": "intermediate",              // beginner | intermediate | advanced
   "prerequisites": ["Ownership", "Traits", "…"],
   "outcomes": ["A working tree-walk interpreter for Lox", "…"],
-  "project": { "repo": "projects/interpreter-in-rust", "checkpointPrefix": "ch-" },
+  "topics": ["parsing", "AST", "closures"],
+  "project": { "repo": "projects/interpreter-in-rust", "checkpointPrefix": "ch-", "testCommand": "cargo test" },
   "theme": { "accent": "#DE6E2E" },     // layered over site base tokens
   "modules": [
-    { "title": "Scanning", "lessons": [
-      { "slug": "the-token-stream", "order": 1, "estMinutes": 25,
-        "checkpoint": "ch-01-scanner", "objectives": ["…"] } ] }
+    { "slug": "scanning", "title": "Scanning", "summary": "Turn source text into tokens." }
   ]
 }
 ```
 
-Lesson MDX frontmatter: `title, module, order, estMinutes, checkpoint, objectives[]`.
+Lesson MDX frontmatter (canonical: `schema/lesson.schema.json`): `title, module, order, estMinutes, checkpoint, objectives[]` — `order` unique and contiguous across the course; `checkpoint` must be a tagged, green checkpoint of `project.repo`.
 MDX component vocabulary: `<Objectives/> <Why/> <CodeBlock file highlight annotate diff/> <Diagram type="mermaid|d2|svg"/> <Callout type="hint|gotcha|definition|worth-knowing"/> <Challenge/> <Checkpoint/> <Summary/>`.
 
 ## 6. Lesson anatomy (enforced standard)

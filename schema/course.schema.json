@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://forja.app/schema/course.schema.json",
+  "title": "Forja Course",
+  "description": "Course-level metadata for a Forja project-based course. Lessons are NOT listed here; each lesson's MDX frontmatter is the single source of truth and declares its module and order.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "slug",
+    "title",
+    "tagline",
+    "language",
+    "level",
+    "prerequisites",
+    "outcomes",
+    "topics",
+    "project",
+    "theme",
+    "modules"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "slug": { "$ref": "#/$defs/slug" },
+    "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+    "tagline": { "type": "string", "minLength": 3, "maxLength": 200 },
+    "description": { "type": "string", "maxLength": 1000 },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "icon"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "icon": { "type": "string", "pattern": "^/icons/[a-z0-9-]+\\.svg$" },
+        "accent": { "$ref": "#/$defs/hexColor" }
+      }
+    },
+    "level": { "enum": ["beginner", "intermediate", "advanced"] },
+    "prerequisites": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 2, "maxLength": 120 }
+    },
+    "outcomes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 5, "maxLength": 200 }
+    },
+    "topics": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 2, "maxLength": 40 }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo", "checkpointPrefix"],
+      "properties": {
+        "repo": { "type": "string", "pattern": "^projects/[a-z0-9-]+$" },
+        "checkpointPrefix": { "type": "string", "pattern": "^[a-z0-9-]+-$", "default": "ch-" },
+        "testCommand": { "type": "string", "minLength": 1, "maxLength": 120 }
+      }
+    },
+    "theme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accent"],
+      "properties": {
+        "accent": { "$ref": "#/$defs/hexColor" }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slug", "title"],
+        "properties": {
+          "slug": { "$ref": "#/$defs/slug" },
+          "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+          "summary": { "type": "string", "maxLength": 300 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "minLength": 2,
+      "maxLength": 64
+    },
+    "hexColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+  }
+}

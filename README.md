@@ -38,7 +38,7 @@ npm run lint     # oxlint
 ## Status
 
 - [x] Phase 0 — repos, scaffold, tooling
-- [ ] Phase 1 — course schema contract
+- [x] Phase 1 — course schema contract
 - [ ] Phase 2 — website shell + hand-written sample lesson
 - [ ] Phase 3 — build-x engine
 - [ ] Phase 4 — flagship: Build an Interpreter in Rust
