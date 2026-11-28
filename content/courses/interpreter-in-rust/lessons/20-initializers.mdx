@@ -1,0 +1,213 @@
+---
+title: Initializers
+module: classes
+order: 20
+estMinutes: 30
+checkpoint: interp-ch-20-initializers
+objectives:
+  - Run `init` automatically when an instance is created
+  - Return the instance from an initializer, never a value
+  - Enforce constructor arity at the call site
+---
+
+An instance with no fields is rarely useful. A constructor gives the class a
+chance to set up its object before the caller sees it. In this language the
+constructor is a method named `init`.
+
+This lesson adds automatic initializer calls, the special return rule for
+initializers, and constructor arity.
+
+<Why>
+An initializer is not an ordinary function. Its job is to mutate the new
+instance, so its result must be the instance itself; letting it return an
+arbitrary value would make `var p = Point(2, 3)` ambiguous. The resolver already
+marks `init`, and the call path uses that flag to return `this` regardless of how
+the body falls through.
+</Why>
+
+## Calling a class
+
+```rust title="src/interpreter.rs"
+            Value::Class(class) => {
+                let instance = Rc::new(RefCell::new(LoxInstance {
+                    class: class.clone(),
+                    fields: HashMap::new(),
+                }));
+
+                if let Some(initializer) = class.find_method("init") {
+                    let initializer = Rc::new(initializer.bind(&instance));
+                    self.call_function(&initializer, paren, arguments)?;
+                } else if !arguments.is_empty() {
+                    return Err(self.arity_error(paren, 0, arguments.len()));
+                }
+
+                Ok(Value::Instance(instance))
+            }
+```
+
+The order matters:
+
+1. create the instance
+2. find `init` on the class (and, later, its superclasses)
+3. bind it to the instance and call it with the constructor arguments
+4. return the instance
+
+If there is no `init`, the class takes no arguments. If there is one, its arity
+is enforced by `call_function` like any other call.
+
+<Callout type="gotcha">
+The instance is created **before** `init` runs. That is what allows the
+initializer to write fields through `this`. If you created it after, `this` would
+have nothing to mutate.
+</Callout>
+
+## The initializer return rule
+
+```rust title="src/interpreter.rs"
+        let initializer_instance = if function.is_initializer {
+            function.closure.borrow().get("this")
+        } else {
+            None
+        };
+```
+
+The bound environment contains `this`. `call_function` captures it before
+restoring the caller's environment, then decides what to return:
+
+```rust title="src/interpreter.rs"
+        match result {
+            Ok(_) if function.is_initializer => Ok(initializer_instance.unwrap_or(Value::Nil)),
+            other => other,
+        }
+```
+
+For an initializer, a successful body **always** returns the instance. That
+includes:
+
+- falling off the end without a `return`
+- `return;` with no value
+- any other successful path
+
+An explicit `return value;` is rejected earlier, by the resolver:
+
+```rust title="src/resolver.rs"
+                    let kind = if method.name.lexeme == "init" {
+                        FunctionType::Initializer
+                    } else {
+                        FunctionType::Function
+                    };
+                    self.resolve_function(method, kind)?;
+```
+
+The return statement checks `FunctionType::Initializer` and reports:
+
+```text
+can't return a value from an initializer
+```
+
+<Diagram
+  code={`flowchart TD
+  Call["Point(2, 3)"] --> New[create instance]
+  New --> Find["find init"]
+  Find --> Bind["bind this"]
+  Bind --> Run["run init body"]
+  Run -->|any success| Instance[return instance]
+  Run -->|error| Error[propagate]`}
+  caption="Every successful initializer path returns the instance."
+/>
+
+## Tests
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn initializers_set_fields() {
+        let source = r#"
+class Point {
+  init(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+  sum() { return this.x + this.y; }
+}
+var p = Point(2, 3);
+print p.sum();
+print p.x;
+"#;
+        assert_eq!(run(source).unwrap(), "5\n2\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn initializers_return_the_instance() {
+        assert_eq!(
+            run("class Foo { init() { this.x = 1; } } print Foo();").unwrap(),
+            "Foo instance\n"
+        );
+    }
+```
+
+The arity test proves the constructor's parameters are the class call's arity:
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn initializers_require_arity() {
+        let error = run("class Point { init(x) {} } Point();").unwrap_err();
+        assert!(error.to_string().contains("expected 1 arguments but got 0"));
+    }
+```
+
+And the return rule is a resolve-time failure, not a runtime surprise:
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn initializers_cannot_return_a_value() {
+        let error = run("class Foo { init() { return 1; } }").unwrap_err();
+        assert!(error.to_string().contains("can't return a value"));
+    }
+```
+
+<Callout type="worth-knowing">
+`init` is an ordinary method with a flag, not a separate AST node. That is why it
+can be called manually, inherited, and bound like any other method. The flag only
+changes the return value and the resolver's return rule.
+</Callout>
+
+## The demo
+
+```text
+class Point {
+  init(x, y) {
+    this.x = x;
+    this.y = y;
+  }
+
+  sum() {
+    return this.x + this.y;
+  }
+}
+
+var p = Point(2, 3);
+print p.sum();  // 5
+print p.x;      // 2
+print p;        // Point instance
+```
+
+<Challenge>
+Call `init` manually on an existing instance: `p.init(10, 20);`. Predict what the
+call returns and what happens to `p.x`. Then decide whether manual initializer
+calls should be allowed, and defend the choice.
+</Challenge>
+
+<Callout type="hint">
+The flag makes the call return `this` (the same instance), and the body mutates
+its fields. So `p.init(10, 20)` returns `p` and changes `p.x` to 10. There is no
+special "constructor only" restriction in this implementation.
+</Callout>
+
+<Summary>
+Constructors are `init` methods that run automatically when a class is called,
+enforce their own arity, and always return the new instance. Explicit return
+values are rejected at resolve time. The checkpoint **interp-ch-20-initializers**
+creates configured objects. Next, inheritance lets a class build on another.
+</Summary>
