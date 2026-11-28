@@ -23,3 +23,4 @@
 | interp-ch-19-methods | cargo test | 97 unit + 10 golden | methods, `this`, bound calls | `src/interpreter.rs`, `LoxFunction::bind`, `find_method` |
 | interp-ch-20-initializers | cargo test | 101 unit + 11 golden | `init`, constructor arity, implicit return | `src/interpreter.rs`, `call_value`, `is_initializer` |
 | interp-ch-21-inheritance | cargo test | 109 unit + 12 golden | single inheritance + `super` | `src/interpreter.rs`, `LoxClass::find_method`, `Expr::Super` |
+| interp-ch-22-final | cargo test | 109 unit + 12 golden + 5 CLI | examples, error paths, macro test harness | `examples/`, `tests/golden.rs`, `tests/errors.rs` |
