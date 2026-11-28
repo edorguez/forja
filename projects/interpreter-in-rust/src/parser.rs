@@ -35,7 +35,60 @@ impl Parser {
     }
 
     fn expression(&mut self) -> Result<Expr, LoxError> {
-        self.factor()
+        self.equality()
+    }
+
+    fn equality(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.comparison()?;
+
+        while self.matches(&[TokenKind::BangEqual, TokenKind::EqualEqual]) {
+            let operator = self.previous();
+            let right = self.comparison()?;
+            expr = Expr::Binary {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+
+    fn comparison(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.term()?;
+
+        while self.matches(&[
+            TokenKind::Greater,
+            TokenKind::GreaterEqual,
+            TokenKind::Less,
+            TokenKind::LessEqual,
+        ]) {
+            let operator = self.previous();
+            let right = self.term()?;
+            expr = Expr::Binary {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+
+    fn term(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.factor()?;
+
+        while self.matches(&[TokenKind::Minus, TokenKind::Plus]) {
+            let operator = self.previous();
+            let right = self.factor()?;
+            expr = Expr::Binary {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
     }
 
     fn factor(&mut self) -> Result<Expr, LoxError> {
@@ -211,6 +264,28 @@ mod tests {
     #[test]
     fn parses_factor_left_associatively() {
         assert_eq!(parse("1 * 2 / 3").to_sexpr(), "(/ (* 1 2) 3)");
+    }
+
+    #[test]
+    fn gives_multiplication_precedence_over_addition() {
+        assert_eq!(parse("1 + 2 * 3").to_sexpr(), "(+ 1 (* 2 3))");
+        assert_eq!(parse("1 * 2 + 3").to_sexpr(), "(+ (* 1 2) 3)");
+    }
+
+    #[test]
+    fn subtraction_is_left_associative() {
+        assert_eq!(parse("1 - 2 - 3").to_sexpr(), "(- (- 1 2) 3)");
+    }
+
+    #[test]
+    fn grouping_overrides_precedence() {
+        assert_eq!(parse("(1 + 2) * 3").to_sexpr(), "(* (group (+ 1 2)) 3)");
+    }
+
+    #[test]
+    fn comparisons_bind_tighter_than_equality() {
+        assert_eq!(parse("1 < 2 == true").to_sexpr(), "(== (< 1 2) true)");
+        assert_eq!(parse("1 + 2 == 3").to_sexpr(), "(== (+ 1 2) 3)");
     }
 
     #[test]

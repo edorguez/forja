@@ -10,3 +10,4 @@
 | interp-ch-06-scanner-tests | cargo test | 22 passed | full-program scan + errors | `src/scanner.rs`, `scan_tokens` |
 | interp-ch-07-ast | cargo test | 26 passed | AST + Box + printer | `src/ast.rs`, `Expr`, `Stmt`, `FunctionDecl` |
 | interp-ch-08-expressions | cargo test | 33 passed | recursive descent: primary/unary/factor | `src/parser.rs`, `Parser`, `parse_expression` |
+| interp-ch-09-precedence | cargo test | 37 passed | equality, comparison, term, factor | `src/parser.rs`, `equality`, `comparison`, `term` |
