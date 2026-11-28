@@ -45,7 +45,7 @@ npm run screenshots # visual QA (needs `npm run dev` running; writes .screenshot
 - [x] Phase 1 — course schema contract
 - [x] Phase 2 — website shell + hand-written sample lesson
 - [x] Phase 3 — build-x engine
-- [ ] Phase 4 — flagship: Build an Interpreter in Rust *(checkpoints 22/22, lessons 22/22 — final QA in progress)*
+- [x] Phase 4 — flagship: Build an Interpreter in Rust *(22/22 checkpoints, 22/22 lessons, QA passed)*
 - [ ] Phase 5 — deploy to Cloudflare Pages
 
 See [docs/PLAN.md](docs/PLAN.md) for the full plan.

@@ -29,6 +29,11 @@
 .svg {
   width: 100%;
 
+  :global(.edgeLabel .labelBkg) {
+    padding: 0.2rem 0.45rem;
+    border-radius: var(--radius-sm);
+  }
+
   svg {
     margin-inline: auto;
     height: auto;

@@ -1,6 +1,6 @@
 # Blueprint — Build an Interpreter in Rust
 
-- **Status:** awaiting approval (Gate B)
+- **Status:** approved — Gate B closed
 - **Source:** `docs/courses/interpreter-in-rust/interview.md` (confirmed)
 - **Slug:** `interpreter-in-rust`
 - **Checkpoint prefix:** `interp-ch-`
