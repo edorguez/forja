@@ -1,0 +1,255 @@
+---
+title: Errors, REPL, and the Final Demo
+module: proof
+order: 22
+estMinutes: 40
+checkpoint: interp-ch-22-final
+objectives:
+  - Trace every error class from the source to the CLI
+  - Keep the REPL alive after runtime failures
+  - Prove the finished language with examples and golden tests
+---
+
+The language is complete: expressions, variables, control flow, functions,
+closures, classes, methods, constructors, and inheritance. This last lesson is
+about trust. A language is not finished when it runs the happy path; it is
+finished when the failure paths are deliberate and the demos are real.
+
+You will wire the final error story, check the REPL's resilience, run the
+examples, and look at the golden suite that proves the whole pipeline.
+
+<Why>
+Every interpreter eventually meets bad input. The difference between a toy and a
+tool is whether the error names the line and the construct, whether the process
+exits with a meaningful code, and whether an interactive session can survive a
+mistake. Those are small implementation details with a large effect on how the
+language feels.
+</Why>
+
+## One error enum, four failure classes
+
+```rust title="src/error.rs"
+use thiserror::Error;
+
+/// Every recoverable failure in the interpreter carries a message a reader can
+/// act on. Later checkpoints add scan, parse, resolve, and runtime variants.
+#[derive(Debug, Error)]
+pub enum LoxError {
+    #[error("io error: {0}")]
+    Io(String),
+
+    #[error("[line {line}] scan error: {message}")]
+    Scan { line: usize, message: String },
+
+    #[error("[line {line}] parse error at '{lexeme}': {message}")]
+    Parse {
+        line: usize,
+        lexeme: String,
+        message: String,
+    },
+
+    #[error("[line {line}] runtime error: {message}")]
+    Runtime { line: usize, message: String },
+
+    #[error("[line {line}] resolve error: {message}")]
+    Resolve { line: usize, message: String },
+}
+```
+
+Each variant answers a different question:
+
+- **Io**: the file could not be read.
+- **Scan**: the characters did not form tokens.
+- **Parse**: the tokens did not form a statement.
+- **Resolve**: the program is structurally invalid (top-level return, duplicate
+  local, `this` outside a method).
+- **Runtime**: the program was valid but an operation failed (`"a" + 1`).
+
+The line number is part of every source-level error. A message without a line is
+a bug report you cannot reproduce.
+
+<Callout type="gotcha">
+These are **not** panics. A panic aborts the process and prints a Rust backtrace;
+a `LoxError` is a value the caller can print, return, or ignore. The CLI chooses
+to print and exit; the REPL chooses to print and continue.
+</Callout>
+
+## File mode exits; REPL mode survives
+
+`run_file` propagates the error to `main`, which prints it to stderr and returns
+`ExitCode::FAILURE`. A script that fails must not pretend to succeed in a shell
+pipeline.
+
+The REPL handles the same error differently:
+
+```text
+lox> print "a" + 1;
+[line 1] runtime error: operands must be two numbers or two strings
+lox> print 1 + 1;
+2
+```
+
+The prompt returns after the error. That is the whole resilience claim, and it is
+tested through a real subprocess, not by reading the code.
+
+<Diagram
+  code={`flowchart TD
+  Source[source] --> Scan[scan]
+  Scan -->|error| Exit[stderr + non-zero exit]
+  Scan --> Parse[parse]
+  Parse -->|error| Exit
+  Parse --> Resolve[resolve]
+  Resolve -->|error| Exit
+  Resolve --> Run[interpret]
+  Run -->|error| Exit
+  Run -->|ok| Output[stdout]`}
+  caption="Every stage can fail; the CLI reports and exits, the REPL keeps going."
+/>
+
+## The golden suite
+
+The happy path is proven by fixtures that run the real binary. Each `.lox` file
+has a matching `.out` file, and the harness compares stdout.
+
+```rust title="tests/golden.rs"
+/// Generate one test per golden fixture. The macro keeps the list explicit
+/// while removing the repeated test scaffolding.
+macro_rules! golden_tests {
+    ($($name:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                check(stringify!($name));
+            }
+        )*
+    };
+}
+
+golden_tests!(
+    arithmetic,
+    strings,
+    variables,
+    scopes,
+    control_flow,
+    functions,
+    closures,
+    resolver,
+    classes,
+    methods,
+    initializers,
+    inheritance,
+);
+```
+
+This is the `macro_rules!` promised back in the token lesson. `$name:ident`
+captures each identifier; `$( ... )*` repeats the generated test; `stringify!`
+turns the identifier into the fixture name. The macro is not decoration: it
+keeps the fixture list explicit while removing twelve copies of the same test
+body.
+
+<Callout type="worth-knowing">
+`macro_rules!` is a declarative macro: it matches syntax and expands to syntax at
+compile time. It has no runtime cost. You have been using derive macros
+throughout (`Debug`, `Clone`, `Error`); this is the same expansion idea with a
+pattern you wrote yourself.
+</Callout>
+
+## The error tests
+
+```rust title="tests/errors.rs"
+#[test]
+fn scan_errors_reach_stderr() {
+    let output = run_script("scan", "@\n");
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("scan error"));
+}
+```
+
+The same shape covers parse, resolve, and runtime errors. The important
+assertions are `!status.success()` and the error class in stderr; the exact
+message is allowed to improve without breaking the contract.
+
+The REPL test is a real interaction:
+
+```rust title="tests/errors.rs"
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lox"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("binary should start");
+```
+
+It writes an undefined variable followed by `print 1 + 1`, then asserts that
+stdout contains `2` and stderr contains the undefined-variable message. If the
+REPL ever starts exiting on the first error, this test fails.
+
+## The final demo
+
+From `projects/interpreter-in-rust`:
+
+```sh
+cargo run -- examples/fib.lox
+```
+
+```text
+55
+```
+
+```sh
+cargo run -- examples/classes.lox
+```
+
+```text
+Woof
+```
+
+```sh
+cargo run
+```
+
+```text
+lox> print "hello" + ", world";
+hello, world
+lox>
+```
+
+The class example exercises the whole language at once: a class, a subclass, a
+method override, `this`-free field access, and inheritance. The fib example
+exercises recursion, control flow, and function calls.
+
+## The full proof
+
+```sh
+cargo test
+```
+
+The suite is layered:
+
+- unit tests for scanner, parser, resolver, and interpreter
+- golden CLI tests for the happy path
+- CLI error tests for every error class
+- a subprocess test for REPL resilience
+
+That is the course's final claim: the code in the repository is not a sketch of
+an interpreter. It is an interpreter with a tested failure story.
+
+<Challenge>
+Add a `--version` flag that prints `lox 0.1.0` and exits successfully. Then add
+`--help` with the usage line. Before coding, predict the exit codes for
+`lox --version`, `lox --help`, and `lox --bogus`, and make the tests match.
+</Challenge>
+
+<Callout type="hint">
+Match flags before the file arm in `main`, exactly like the lesson-1 challenge.
+`--version` and `--help` exit 0; an unknown flag is usage error 64. Add a CLI
+integration test for each.
+</Callout>
+
+<Summary>
+You finished a tree-walk interpreter: scanner, parser, resolver, evaluator,
+closures, classes, inheritance, a resilient REPL, a golden suite, and a tested
+error story. The checkpoint **interp-ch-22-final** is the complete project. From
+here, the natural next steps are a bytecode VM, modules, language-level macros,
+or concurrency — each builds on the pipeline you now understand end to end.
+</Summary>
