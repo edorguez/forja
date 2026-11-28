@@ -464,6 +464,12 @@ impl Parser {
             return Ok(Expr::Variable { name, id });
         }
 
+        if self.matches(&[TokenKind::This]) {
+            let keyword = self.previous();
+            let id = self.fresh_id();
+            return Ok(Expr::This { keyword, id });
+        }
+
         if self.matches(&[TokenKind::LeftParen]) {
             let expr = self.expression()?;
             self.consume(TokenKind::RightParen, "expect ')' after expression")?;
@@ -757,5 +763,14 @@ mod tests {
         let statements = parse_program("f.bar = 1; print f.bar;");
         assert_eq!(statements[0].to_sexpr(), "(set f bar 1)");
         assert_eq!(statements[1].to_sexpr(), "(print (get f bar))");
+    }
+
+    #[test]
+    fn parses_this() {
+        let statements = parse_program("class Foo { method() { return this; } }");
+        assert_eq!(
+            statements[0].to_sexpr(),
+            "(class Foo (method () (return this)))"
+        );
     }
 }

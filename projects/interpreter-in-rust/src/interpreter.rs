@@ -261,8 +261,13 @@ impl Interpreter {
                 match object {
                     Value::Instance(instance) => {
                         let field = instance.borrow().fields.get(&name.lexeme).cloned();
-                        match field {
-                            Some(value) => Ok(value),
+                        if let Some(value) = field {
+                            return Ok(value);
+                        }
+
+                        let method = instance.borrow().class.find_method(&name.lexeme);
+                        match method {
+                            Some(method) => Ok(Value::Function(Rc::new(method.bind(&instance)))),
                             None => Err(self.runtime_error(
                                 name,
                                 format!("undefined property '{}'", name.lexeme),
@@ -290,8 +295,20 @@ impl Interpreter {
                     _ => Err(self.runtime_error(name, "only instances have fields")),
                 }
             }
-            Expr::This { keyword, .. } => {
-                Err(self.runtime_error(keyword, "cannot use 'this' outside a method"))
+            Expr::This { keyword, id } => {
+                let distance = self.locals.get(id).copied();
+                match distance {
+                    Some(distance) => {
+                        match self.environment.borrow().get_at(distance, "this") {
+                            Some(value) => Ok(value),
+                            None => Err(self.runtime_error(
+                                keyword,
+                                "cannot use 'this' outside a method",
+                            )),
+                        }
+                    }
+                    None => Err(self.runtime_error(keyword, "cannot use 'this' outside a method")),
+                }
             }
             Expr::Super { keyword, .. } => {
                 Err(self.runtime_error(keyword, "cannot use 'super' outside a class"))
@@ -718,5 +735,35 @@ var a = "global";
     fn classes_without_initializers_take_no_arguments() {
         let error = run("class Foo {} Foo(1);").unwrap_err();
         assert!(error.to_string().contains("expected 0 arguments but got 1"));
+    }
+
+    #[test]
+    fn calls_methods() {
+        assert_eq!(
+            run("class Foo { bar() { return 2; } } print Foo().bar();").unwrap(),
+            "2\n"
+        );
+    }
+
+    #[test]
+    fn this_refers_to_the_instance() {
+        assert_eq!(
+            run("class Foo { who() { return this; } } print Foo().who();").unwrap(),
+            "Foo instance\n"
+        );
+    }
+
+    #[test]
+    fn methods_read_fields_through_this() {
+        let source = r#"
+class Foo {
+  set() { this.x = 1; }
+  get() { return this.x; }
+}
+var f = Foo();
+f.set();
+print f.get();
+"#;
+        assert_eq!(run(source).unwrap(), "1\n");
     }
 }

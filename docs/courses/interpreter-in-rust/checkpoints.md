@@ -20,3 +20,4 @@
 | interp-ch-16-closures | cargo test | 79 unit + 7 golden | captured environments | `src/interpreter.rs`, `LoxFunction.closure` |
 | interp-ch-17-resolver | cargo test | 85 unit + 8 golden | lexical depths + early binding | `src/resolver.rs`, `Resolver`, `locals` |
 | interp-ch-18-classes | cargo test | 93 unit + 9 golden | class values, instances, fields | `src/interpreter.rs`, `LoxClass`, `LoxInstance` |
+| interp-ch-19-methods | cargo test | 97 unit + 10 golden | methods, `this`, bound calls | `src/interpreter.rs`, `LoxFunction::bind`, `find_method` |

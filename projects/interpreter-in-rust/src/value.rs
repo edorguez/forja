@@ -109,3 +109,30 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
         _ => false,
     }
 }
+
+impl LoxClass {
+    pub fn find_method(&self, name: &str) -> Option<Rc<LoxFunction>> {
+        if let Some(method) = self.methods.get(name) {
+            return Some(method.clone());
+        }
+        self.superclass
+            .as_ref()
+            .and_then(|superclass| superclass.find_method(name))
+    }
+}
+
+impl LoxFunction {
+    /// Bind a method to an instance by defining `this` in a fresh environment.
+    pub fn bind(&self, instance: &Rc<RefCell<LoxInstance>>) -> LoxFunction {
+        let environment = Environment::new(Some(self.closure.clone()));
+        environment
+            .borrow_mut()
+            .define("this", Value::Instance(instance.clone()));
+
+        LoxFunction {
+            declaration: self.declaration.clone(),
+            closure: environment,
+            is_initializer: self.is_initializer,
+        }
+    }
+}

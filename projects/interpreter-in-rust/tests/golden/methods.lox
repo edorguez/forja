@@ -1,0 +1,22 @@
+class Greeter {
+  greet() {
+    this.message = "hello";
+    return this.message + " from a method";
+  }
+}
+
+var greeter = Greeter();
+print greeter.greet();
+print greeter.message;
+
+class Counter {
+  increment() {
+    this.value = this.value + 1;
+    return this.value;
+  }
+}
+
+var counter = Counter();
+counter.value = 0;
+print counter.increment();
+print counter.increment();
