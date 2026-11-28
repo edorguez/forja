@@ -19,4 +19,7 @@ pub enum LoxError {
 
     #[error("[line {line}] runtime error: {message}")]
     Runtime { line: usize, message: String },
+
+    #[error("[line {line}] resolve error: {message}")]
+    Resolve { line: usize, message: String },
 }

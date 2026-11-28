@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Stmt};
@@ -14,14 +15,20 @@ enum Flow {
 
 /// Walks the AST and produces values.
 pub struct Interpreter {
+    globals: EnvRef,
     environment: EnvRef,
+    locals: HashMap<usize, usize>,
     output: String,
 }
 
 impl Interpreter {
     pub fn new() -> Self {
-        let environment = Environment::new(None);
-        environment.borrow_mut().define(
+        Self::with_locals(HashMap::new())
+    }
+
+    pub fn with_locals(locals: HashMap<usize, usize>) -> Self {
+        let globals = Environment::new(None);
+        globals.borrow_mut().define(
             "clock",
             Value::Native(Rc::new(NativeFunction {
                 name: "clock",
@@ -31,7 +38,9 @@ impl Interpreter {
         );
 
         Self {
-            environment,
+            environment: globals.clone(),
+            globals,
+            locals,
             output: String::new(),
         }
     }
@@ -165,8 +174,11 @@ impl Interpreter {
                 let right = self.evaluate(right)?;
                 self.evaluate_binary(left, operator, right)
             }
-            Expr::Variable { name, .. } => {
-                let found = self.environment.borrow().get(&name.lexeme);
+            Expr::Variable { name, id } => {
+                let found = match self.locals.get(id).copied() {
+                    Some(distance) => self.environment.borrow().get_at(distance, &name.lexeme),
+                    None => self.globals.borrow().get(&name.lexeme),
+                };
                 match found {
                     Some(value) => Ok(value),
                     None => Err(self.runtime_error(
@@ -175,13 +187,18 @@ impl Interpreter {
                     )),
                 }
             }
-            Expr::Assign { name, value, .. } => {
+            Expr::Assign { name, value, id } => {
                 let value = self.evaluate(value)?;
-                if self
-                    .environment
-                    .borrow_mut()
-                    .assign(&name.lexeme, value.clone())
-                {
+                let assigned = match self.locals.get(id).copied() {
+                    Some(distance) => {
+                        self.environment
+                            .borrow_mut()
+                            .assign_at(distance, &name.lexeme, value.clone());
+                        true
+                    }
+                    None => self.globals.borrow_mut().assign(&name.lexeme, value.clone()),
+                };
+                if assigned {
                     Ok(value)
                 } else {
                     Err(self.runtime_error(
@@ -366,7 +383,10 @@ mod tests {
     fn run(source: &str) -> Result<String, LoxError> {
         let tokens = scanner::scan_tokens(source).expect("source should scan");
         let statements = Parser::new(tokens).parse().expect("source should parse");
-        let mut interpreter = Interpreter::new();
+        let locals = crate::resolver::Resolver::new()
+            .resolve(&statements)
+            .expect("source should resolve");
+        let mut interpreter = Interpreter::with_locals(locals);
         interpreter.interpret(&statements)?;
         Ok(interpreter.into_output())
     }
@@ -590,5 +610,19 @@ fun outer() {
 print outer()();
 "#;
         assert_eq!(run(source).unwrap(), "captured\n");
+    }
+
+    #[test]
+    fn resolves_variables_lexically() {
+        let source = r#"
+var a = "global";
+{
+  fun showA() { print a; }
+  showA();
+  var a = "block";
+  showA();
+}
+"#;
+        assert_eq!(run(source).unwrap(), "global\nglobal\n");
     }
 }

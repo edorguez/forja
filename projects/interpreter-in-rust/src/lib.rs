@@ -3,6 +3,7 @@ pub mod environment;
 pub mod error;
 pub mod interpreter;
 pub mod parser;
+pub mod resolver;
 pub mod scanner;
 pub mod token;
 pub mod value;
@@ -12,12 +13,14 @@ pub use token::{Token, TokenKind};
 
 use interpreter::Interpreter;
 use parser::Parser;
+use resolver::Resolver;
 
 /// Run a Lox source string and return everything the program printed.
 pub fn run(source: &str) -> Result<String, LoxError> {
     let tokens = scanner::scan_tokens(source)?;
     let statements = Parser::new(tokens).parse()?;
-    let mut interpreter = Interpreter::new();
+    let locals = Resolver::new().resolve(&statements)?;
+    let mut interpreter = Interpreter::with_locals(locals);
     interpreter.interpret(&statements)?;
     Ok(interpreter.into_output())
 }
