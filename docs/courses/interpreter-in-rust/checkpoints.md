@@ -5,3 +5,4 @@
 | interp-ch-01-skeleton | cargo test | 1 passed | CLI + REPL plumbing | `src/main.rs`, `src/lib.rs`, `run`, `LoxError` |
 | interp-ch-02-tokens | cargo test | 5 passed | token vocabulary + derives | `src/token.rs`, `Token`, `TokenKind` |
 | interp-ch-03-scanner | cargo test | 10 passed | characters → tokens | `src/scanner.rs`, `Scanner`, `scan_tokens` |
+| interp-ch-04-identifiers | cargo test | 13 passed | maximal munch + keywords | `src/scanner.rs`, `TokenKind::keyword`, `identifier` |

@@ -48,6 +48,8 @@ impl<'a> Scanner<'a> {
             ' ' | '\r' | '\t' => {}
             '\n' => self.line += 1,
 
+            ch if ch.is_ascii_alphabetic() || ch == '_' => self.identifier(ch),
+
             other => {
                 return Err(LoxError::Scan {
                     line: self.line,
@@ -81,6 +83,26 @@ impl<'a> Scanner<'a> {
         } else {
             false
         }
+    }
+
+    /// Maximal munch: consume every identifier character, then decide whether
+    /// the finished word is reserved.
+    fn identifier(&mut self, first: char) {
+        let mut lexeme = String::from(first);
+
+        loop {
+            let next = self.chars.peek().map(|(_, ch)| *ch);
+            match next {
+                Some(ch) if ch.is_ascii_alphanumeric() || ch == '_' => {
+                    lexeme.push(ch);
+                    self.chars.next();
+                }
+                _ => break,
+            }
+        }
+
+        let kind = TokenKind::keyword(&lexeme).unwrap_or(TokenKind::Identifier);
+        self.push(kind, &lexeme);
     }
 
     fn push(&mut self, kind: TokenKind, lexeme: &str) {
@@ -153,6 +175,40 @@ mod tests {
         assert_eq!(tokens[2].line, 4);
         assert_eq!(tokens[3].kind, TokenKind::Eof);
         assert_eq!(tokens[3].line, 4);
+    }
+
+    #[test]
+    fn scans_identifiers() {
+        assert_eq!(
+            kinds("foo _bar baz2"),
+            vec![
+                TokenKind::Identifier,
+                TokenKind::Identifier,
+                TokenKind::Identifier,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn keywords_win_over_identifiers() {
+        assert_eq!(
+            kinds("class classy if iff"),
+            vec![
+                TokenKind::Class,
+                TokenKind::Identifier,
+                TokenKind::If,
+                TokenKind::Identifier,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn keywords_keep_their_lexeme() {
+        let tokens = scan("super");
+        assert_eq!(tokens[0].kind, TokenKind::Super);
+        assert_eq!(tokens[0].lexeme, "super");
     }
 
     #[test]
