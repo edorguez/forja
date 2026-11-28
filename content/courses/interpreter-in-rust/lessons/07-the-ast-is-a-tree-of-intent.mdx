@@ -1,0 +1,281 @@
+---
+title: The AST Is a Tree of Intent
+module: parsing
+order: 7
+estMinutes: 35
+checkpoint: interp-ch-07-ast
+objectives:
+  - Model expressions and statements as Rust enums
+  - Use Box and Rc where the tree needs indirection and sharing
+  - Print an expression as an S-expression to make parsing testable
+---
+
+The scanner produced a flat stream of tokens. The parser's job is to turn that
+stream into a **tree** that records what the program means: which operator
+applies to which operands, which statement contains which expression.
+
+Before writing the parser, define the tree. This lesson builds the AST and a
+printer that makes every future parse visible in a test.
+
+<Why>
+A flat token stream cannot express nesting. `1 + 2 * 3` and `(1 + 2) * 3` use
+the same tokens in a different shape; the tree is where that shape lives. Once
+the AST exists, the parser's only job is to build it, and the interpreter's only
+job is to walk it. Neither has to know about the other.
+</Why>
+
+<Callout type="definition">
+An **abstract syntax tree (AST)** is a tree of nodes that records the structure
+of a program while discarding superficial syntax: whitespace, comments, and the
+parentheses that only group. Each node is a Rust enum variant.
+</Callout>
+
+## Expressions are recursive data
+
+An expression can contain expressions. In Rust, a recursive enum needs
+indirection; without `Box`, the compiler cannot know the enum's size.
+
+```rust title="src/ast.rs"
+#[derive(Debug, Clone, PartialEq)]
+pub enum Literal {
+    Nil,
+    Bool(bool),
+    Number(f64),
+    String(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Literal(Literal),
+    Grouping(Box<Expr>),
+    Unary {
+        operator: Token,
+        right: Box<Expr>,
+    },
+    Binary {
+        left: Box<Expr>,
+        operator: Token,
+        right: Box<Expr>,
+    },
+    Variable {
+        name: Token,
+        id: ExprId,
+    },
+    Assign {
+        name: Token,
+        value: Box<Expr>,
+        id: ExprId,
+    },
+    Logical {
+        left: Box<Expr>,
+        operator: Token,
+        right: Box<Expr>,
+    },
+    Call {
+        callee: Box<Expr>,
+        paren: Token,
+        arguments: Vec<Expr>,
+    },
+    Get {
+        object: Box<Expr>,
+        name: Token,
+    },
+    Set {
+        object: Box<Expr>,
+        name: Token,
+        value: Box<Expr>,
+    },
+    This {
+        keyword: Token,
+        id: ExprId,
+    },
+    Super {
+        keyword: Token,
+        method: Token,
+        id: ExprId,
+    },
+}
+```
+
+`Box<Expr>` is the important type. It puts the child on the heap and gives the
+enum a fixed size. `Vec<Expr>` is already indirect, so call arguments do not need
+another `Box`.
+
+The enum includes nodes the parser does not build yet — `Get`, `Set`, `This`,
+`Super`. Defining the vocabulary now means the parser and resolver can be written
+against one stable shape instead of rewriting the AST every few lessons.
+
+<Callout type="gotcha">
+A recursive enum without indirection is an infinite type. Rust rejects it with
+`recursive type has infinite size`; the fix is `Box`, `Rc`, or a `Vec`, not a
+larger stack. This error is a feature: it forces the shape of the data to be
+explicit.
+</Callout>
+
+## Name-bearing expressions carry an id
+
+`Variable`, `Assign`, `This`, and `Super` carry an `ExprId`. The parser assigns
+these ids; the resolver will store lexical depths by id, and the interpreter will
+look them up without re-walking the tree.
+
+```rust title="src/ast.rs"
+/// Stable identity for name-bearing expressions. The resolver stores lexical
+/// depths by id; the interpreter looks them up without re-walking the tree.
+pub type ExprId = usize;
+```
+
+This is the one piece of bookkeeping that is easier to add now than later.
+Without it, the resolver would have to compare expression nodes structurally, and
+two identical `a` nodes in different scopes would collide.
+
+## Statements contain expressions
+
+Statements are the program's structure: expressions, prints, variables, blocks,
+control flow, functions, returns, and classes.
+
+```rust title="src/ast.rs"
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionDecl {
+    pub name: Token,
+    pub params: Vec<Token>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    Expression(Expr),
+    Print(Expr),
+    Var {
+        name: Token,
+        initializer: Option<Expr>,
+    },
+    Block(Vec<Stmt>),
+    If {
+        condition: Expr,
+        then_branch: Box<Stmt>,
+        else_branch: Option<Box<Stmt>>,
+    },
+    While {
+        condition: Expr,
+        body: Box<Stmt>,
+    },
+    Function(Rc<FunctionDecl>),
+    Return {
+        keyword: Token,
+        value: Option<Expr>,
+    },
+    Class {
+        name: Token,
+        superclass: Option<Expr>,
+        methods: Vec<Rc<FunctionDecl>>,
+    },
+}
+```
+
+`FunctionDecl` is wrapped in `Rc` because a declaration is shared: a function
+statement owns it, and later a runtime function value points at the same
+declaration. `Box` would force a clone; `Rc` makes sharing explicit and cheap.
+
+## A printer makes the tree visible
+
+The parser does not exist yet, so the AST needs a way to prove itself. The
+S-expression printer turns a tree into a compact string. The binary arm is the
+one that encodes precedence:
+
+```rust title="src/ast.rs"
+            Expr::Binary {
+                left,
+                operator,
+                right,
+            } => format!(
+                "({} {} {})",
+                operator.lexeme,
+                left.to_sexpr(),
+                right.to_sexpr()
+            ),
+```
+
+For `1 + 2 * 3`, the printer will eventually produce `(+ 1 (* 2 3))`. That
+string encodes precedence directly: addition at the root, multiplication on the
+right. When the parser is written in the next lesson, this printer is the test
+oracle.
+
+<Diagram
+  code={`graph TD
+  Add["+"] --> One["1"]
+  Add --> Mul["*"]
+  Mul --> Two["2"]
+  Mul --> Three["3"]`}
+  caption="The tree encodes precedence: multiplication is a child of addition."
+/>
+
+## Tests build trees by hand
+
+The printer tests construct trees directly, without a parser. That is the point:
+the AST and its printer can be verified before parsing exists.
+
+```rust title="src/ast.rs"
+    #[test]
+    fn prints_binary_trees_with_parentheses() {
+        let expr = Expr::Binary {
+            left: Box::new(Expr::Literal(Literal::Number(1.0))),
+            operator: token(TokenKind::Plus, "+"),
+            right: Box::new(Expr::Binary {
+                left: Box::new(Expr::Literal(Literal::Number(2.0))),
+                operator: token(TokenKind::Star, "*"),
+                right: Box::new(Expr::Literal(Literal::Number(3.0))),
+            }),
+        };
+        assert_eq!(expr.to_sexpr(), "(+ 1 (* 2 3))");
+    }
+```
+
+```rust title="src/ast.rs"
+    #[test]
+    fn prints_calls_and_properties() {
+        let call = Expr::Call {
+            callee: Box::new(Expr::Variable {
+                name: token(TokenKind::Identifier, "fib"),
+                id: 1,
+            }),
+            paren: token(TokenKind::RightParen, ")"),
+            arguments: vec![Expr::Literal(Literal::Number(10.0))],
+        };
+        assert_eq!(call.to_sexpr(), "(call fib 10)");
+
+        let get = Expr::Get {
+            object: Box::new(Expr::Variable {
+                name: token(TokenKind::Identifier, "dog"),
+                id: 2,
+            }),
+            name: token(TokenKind::Identifier, "name"),
+        };
+        assert_eq!(get.to_sexpr(), "(get dog name)");
+    }
+```
+
+<Callout type="worth-knowing">
+`#[derive(PartialEq)]` lets tests compare trees node by node. The AST cannot
+derive `Eq` because `Literal::Number` holds an `f64`, and `NaN != NaN`. That is
+also why language equality is implemented separately in the interpreter instead
+of reusing `==` on values.
+</Callout>
+
+<Challenge>
+Implement `Expr::depth()` returning the number of edges on the longest path from
+the root to a leaf. A literal has depth 0. Before running the test, predict the
+depth of `1 + 2 * 3` and of `((1))`.
+</Challenge>
+
+<Callout type="hint">
+Match recursively. For `Binary`, the depth is one plus the larger of the two
+child depths. `Grouping` adds one on top of its child. The answer for
+`1 + 2 * 3` is 2, not 3, if you count edges rather than nodes.
+</Callout>
+
+<Summary>
+You defined the AST: expressions, statements, declarations, sharing with `Rc`,
+indirection with `Box`, and stable ids for name-bearing nodes. The S-expression
+printer turns any tree into a testable string. The checkpoint **interp-ch-07-ast**
+passes its printer tests. Next, recursive descent starts building these trees.
+</Summary>
