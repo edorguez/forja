@@ -1,0 +1,260 @@
+---
+title: A Language in a Weekend
+module: getting-started
+order: 1
+estMinutes: 30
+checkpoint: interp-ch-01-skeleton
+objectives:
+  - Trace a Lox program through the four stages of an interpreter
+  - Set up the lox crate as a library plus a binary
+  - Run a script and start a REPL from the same executable
+---
+
+By the end of this course you will have written a real interpreter: source text
+goes in, values come out, and classes and closures work. That is a large system,
+so we start with the part that makes every later lesson observable — a program
+that runs.
+
+In this lesson you build the crate, the command-line entry point, and a REPL
+that survives errors. The interpreter itself is deliberately a stub for now.
+That is not a shortcut; it is how you keep a growing pipeline runnable at every
+step.
+
+<Why>
+An interpreter is a pipeline: each stage turns one representation into another.
+If we started with the scanner, nothing would be runnable until the evaluator
+existed, and you would be debugging blind. A working shell first means every
+following lesson ends with something you can run, test, and inspect.
+</Why>
+
+<Callout type="definition">
+A **tree-walk interpreter** evaluates a program by walking its syntax tree
+directly: parse the source into an AST, then visit nodes and produce values. It
+is slower than a bytecode VM but far easier to reason about — which is exactly
+what a first interpreter should optimize for.
+</Callout>
+
+## The four stages
+
+Every stage in this project has one job and one output:
+
+<Diagram
+  code={`flowchart LR
+  Source[Source text] --> Scanner[Scanner]
+  Scanner --> Tokens[Tokens]
+  Tokens --> Parser[Parser]
+  Parser --> Ast[AST]
+  Ast --> Resolver[Resolver]
+  Resolver --> Interpreter[Interpreter]
+  Interpreter --> Output[Values / output]`}
+  caption="Each stage consumes exactly what the previous stage produced."
+/>
+
+Later lessons fill in scanner, parser, resolver, and interpreter. This lesson
+builds the frame they plug into.
+
+## A crate with two entry points
+
+The project is a **library plus a binary**. The library exposes `run`, which
+takes source text and returns everything the program printed. The binary owns
+the messy edges: arguments, files, stdin, stdout, exit codes.
+
+That split is what makes the project testable. Tests call `run` directly; the
+CLI is a thin wrapper.
+
+```toml title="Cargo.toml"
+[package]
+name = "lox"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+thiserror = "2"
+```
+
+`thiserror` is the project's only runtime dependency. It derives the error
+plumbing we would otherwise write by hand, and nothing else about the
+interpreter depends on a crate.
+
+The pipeline contract lives in `src/lib.rs`:
+
+```rust title="src/lib.rs"
+pub fn run(source: &str) -> Result<String, LoxError> {
+    Ok(source.to_string())
+}
+```
+
+For now `run` echoes the source. That is the contract, not the implementation:
+the function's shape — source in, output or a domain error out — is what every
+later stage preserves.
+
+<Callout type="gotcha">
+Keep printing out of the library. If `run` wrote to stdout, tests could not
+capture its output and every caller would inherit your I/O choices. The
+library returns a `String`; `main` decides where it goes.
+</Callout>
+
+<Callout type="worth-knowing">
+`#[derive(Error)]` is a derive macro: it generates an implementation of
+`std::error::Error` and, together with `#[error("...")]`, a `Display`
+implementation. You will meet `macro_rules!` later when the test harness needs
+one; this is the first macro doing real work in the project.
+</Callout>
+
+## The error type
+
+One enum carries every recoverable failure. Later checkpoints add scan, parse,
+resolve, and runtime variants; the shape stays the same.
+
+```rust title="src/error.rs"
+use thiserror::Error;
+
+/// Every recoverable failure in the interpreter carries a message a reader can
+/// act on. Later checkpoints add scan, parse, resolve, and runtime variants.
+#[derive(Debug, Error)]
+pub enum LoxError {
+    #[error("io error: {0}")]
+    Io(String),
+}
+```
+
+## The command line
+
+`main` decides between three modes: no arguments (REPL), one argument (a
+script), and anything else (usage error).
+
+```rust title="src/main.rs"
+use std::env;
+use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
+
+use lox::{LoxError, run};
+```
+
+```rust title="src/main.rs"
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+
+    match args.as_slice() {
+        [] => {
+            repl();
+            ExitCode::SUCCESS
+        }
+        [path] => match run_file(path) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            eprintln!("Usage: lox [script]");
+            ExitCode::from(64)
+        }
+    }
+}
+```
+
+Read the match from top to bottom: it is also the CLI's specification.
+`skip(1)` drops the executable's own path, so `args` contains only user
+arguments. A slice pattern lets us match the argument count without indexing.
+
+`64` is the conventional `EX_USAGE` exit code for a command-line misuse. Using
+`ExitCode` instead of `process::exit` keeps `main`'s return type honest and
+lets destructors run normally.
+
+Reading and running a file is a two-step operation:
+
+```rust title="src/main.rs"
+fn run_file(path: &str) -> Result<(), LoxError> {
+    let source = std::fs::read_to_string(path).map_err(|error| LoxError::Io(error.to_string()))?;
+    let output = run(&source)?;
+    print!("{output}");
+    Ok(())
+}
+```
+
+`read_to_string` failures become `LoxError::Io`; interpreter failures pass
+through unchanged. `print!` rather than `println!` avoids adding an extra
+newline to output the interpreter already formatted.
+
+## A REPL that survives
+
+The REPL reads one line at a time, runs it, prints the result, and keeps going
+after an error. That last property matters: a broken line should not end your
+session.
+
+```rust title="src/main.rs"
+fn repl() {
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+
+    println!("Forja Lox — type a line, press Ctrl-D to exit.");
+    loop {
+        print!("lox> ");
+        let _ = stdout.flush();
+
+        let mut line = String::new();
+        match stdin.lock().read_line(&mut line) {
+            Ok(0) => {
+                println!();
+                break;
+            }
+            Ok(_) => match run(&line) {
+                Ok(output) => print!("{output}"),
+                Err(error) => eprintln!("{error}"),
+            },
+            Err(error) => {
+                eprintln!("input error: {error}");
+                break;
+            }
+        }
+    }
+}
+```
+
+`read_line` returns `Ok(0)` at end-of-file (Ctrl-D), which is the only clean way
+to leave. Errors go to stderr; the prompt reappears. The lock is taken per
+iteration because this REPL is single-threaded and the lock is cheap; later,
+if you add threads, that decision changes.
+
+<Callout type="hint">
+The prompt is printed before reading, so the terminal shows `lox> ` even while
+waiting. Flushing explicitly is required because stdout is line-buffered and
+the prompt has no newline.
+</Callout>
+
+## Run it
+
+From `projects/interpreter-in-rust`:
+
+```sh
+cargo run
+```
+
+You should see the banner and a prompt. Type a line; it is echoed back. Press
+Ctrl-D to exit. A script behaves the same way:
+
+```sh
+echo 'print 1;' > /tmp/hello.lox
+cargo run -- /tmp/hello.lox
+```
+
+<Challenge>
+Add a `--version` mode that prints `lox 0.1.0` and exits successfully. Before
+you run it, predict what happens if you put the `--version` arm after the
+`[path]` arm. Then implement it and prove your prediction.
+</Challenge>
+
+<Callout type="hint">
+Match the flag before the file arm: `["--version"] => { ... }`. If it comes
+after `[path]`, the flag is treated as a filename and fails with an I/O error —
+a useful reminder that match arms are ordered.
+</Callout>
+
+<Summary>
+You built the frame: a library with a stable `run` contract, a binary with a
+script mode and a resilient REPL, and an error enum that later stages extend.
+`cargo test` passes, and the checkpoint **interp-ch-01-skeleton** is your
+starting point. Next, you give the language its raw material: tokens.
+</Summary>
