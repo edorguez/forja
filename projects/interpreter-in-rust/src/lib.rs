@@ -1,11 +1,13 @@
 pub mod error;
+pub mod token;
 
 pub use error::LoxError;
+pub use token::{Token, TokenKind};
 
 /// Run a Lox source string and return everything the program printed.
 ///
-/// Checkpoint 1 wires the pipeline's plumbing only: the source is echoed back
-/// so the CLI and REPL are already usable. The scanner takes over next.
+/// Checkpoint 2 defines the language's token vocabulary. The scanner turns
+/// source text into these tokens in the next checkpoint.
 pub fn run(source: &str) -> Result<String, LoxError> {
     Ok(source.to_string())
 }
