@@ -1,19 +1,21 @@
 use std::rc::Rc;
 
 use crate::ast::{Expr, Literal, Stmt};
+use crate::environment::{EnvRef, Environment};
 use crate::error::LoxError;
 use crate::token::{Token, TokenKind};
 use crate::value::{Value, values_equal};
 
-/// Walks the AST and produces values. Checkpoint 12 covers expressions,
-/// literals and `print`; environments arrive in the next checkpoint.
+/// Walks the AST and produces values.
 pub struct Interpreter {
+    environment: EnvRef,
     output: String,
 }
 
 impl Interpreter {
     pub fn new() -> Self {
         Self {
+            environment: Environment::new(None),
             output: String::new(),
         }
     }
@@ -39,12 +41,20 @@ impl Interpreter {
                 self.output.push_str(&format!("{value}\n"));
             }
             Stmt::Block(statements) => {
-                for statement in statements {
-                    self.execute(statement)?;
-                }
+                let previous = self.environment.clone();
+                self.environment = Environment::new(Some(previous.clone()));
+                let result = statements
+                    .iter()
+                    .try_for_each(|statement| self.execute(statement));
+                self.environment = previous;
+                result?;
             }
-            Stmt::Var { name, .. } => {
-                return Err(self.runtime_error(name, "variables arrive with environments"));
+            Stmt::Var { name, initializer } => {
+                let value = match initializer {
+                    Some(expr) => self.evaluate(expr)?,
+                    None => Value::Nil,
+                };
+                self.environment.borrow_mut().define(&name.lexeme, value);
             }
             Stmt::If { .. } | Stmt::While { .. } => {
                 return Err(self.runtime_error_at(0, "control flow is not available yet"));
@@ -85,14 +95,31 @@ impl Interpreter {
                 let right = self.evaluate(right)?;
                 self.evaluate_binary(left, operator, right)
             }
-            Expr::Variable { name, .. } => Err(self.runtime_error(
-                name,
-                format!("undefined variable '{}'", name.lexeme),
-            )),
-            Expr::Assign { name, .. } => Err(self.runtime_error(
-                name,
-                format!("undefined variable '{}'", name.lexeme),
-            )),
+            Expr::Variable { name, .. } => {
+                let found = self.environment.borrow().get(&name.lexeme);
+                match found {
+                    Some(value) => Ok(value),
+                    None => Err(self.runtime_error(
+                        name,
+                        format!("undefined variable '{}'", name.lexeme),
+                    )),
+                }
+            }
+            Expr::Assign { name, value, .. } => {
+                let value = self.evaluate(value)?;
+                if self
+                    .environment
+                    .borrow_mut()
+                    .assign(&name.lexeme, value.clone())
+                {
+                    Ok(value)
+                } else {
+                    Err(self.runtime_error(
+                        name,
+                        format!("undefined variable '{}'", name.lexeme),
+                    ))
+                }
+            }
             Expr::Logical { operator, .. } => {
                 Err(self.runtime_error(operator, "logical operators arrive with control flow"))
             }
@@ -217,5 +244,48 @@ mod tests {
     fn rejects_unary_minus_on_a_string() {
         let error = run("print -\"a\";").unwrap_err();
         assert!(error.to_string().contains("operand must be a number"));
+    }
+
+    #[test]
+    fn defines_and_reads_variables() {
+        assert_eq!(run("var a = 1; print a;").unwrap(), "1\n");
+    }
+
+    #[test]
+    fn assigns_existing_variables() {
+        assert_eq!(
+            run("var a = 1; a = a + 1; print a;").unwrap(),
+            "2\n"
+        );
+    }
+
+    #[test]
+    fn blocks_shadow_and_restore() {
+        let source = r#"
+var a = "global";
+{
+  var a = "block";
+  print a;
+}
+print a;
+"#;
+        assert_eq!(run(source).unwrap(), "block\nglobal\n");
+    }
+
+    #[test]
+    fn uninitialized_variables_are_nil() {
+        assert_eq!(run("var a; print a;").unwrap(), "nil\n");
+    }
+
+    #[test]
+    fn rejects_undefined_variables() {
+        let error = run("print missing;").unwrap_err();
+        assert!(error.to_string().contains("undefined variable 'missing'"));
+    }
+
+    #[test]
+    fn rejects_assignment_to_undefined_variables() {
+        let error = run("missing = 1;").unwrap_err();
+        assert!(error.to_string().contains("undefined variable 'missing'"));
     }
 }

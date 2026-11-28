@@ -14,3 +14,4 @@
 | interp-ch-10-statements | cargo test | 41 passed | var, print, blocks, expression statements | `src/parser.rs`, `declaration`, `statement`, `block` |
 | interp-ch-11-assignment | cargo test | 45 passed | assignment + target validation | `src/parser.rs`, `assignment`, `Expr::Assign` |
 | interp-ch-12-evaluator | cargo test | 52 unit + 1 golden | values + tree-walk evaluator | `src/value.rs`, `src/interpreter.rs`, `Value`, `Interpreter` |
+| interp-ch-13-environments | cargo test | 58 unit + 4 golden | lexical environments + assignment | `src/environment.rs`, `Environment`, `EnvRef` |
