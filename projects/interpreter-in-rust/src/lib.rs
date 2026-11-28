@@ -1,29 +1,25 @@
 pub mod ast;
+pub mod environment;
 pub mod error;
+pub mod interpreter;
 pub mod parser;
 pub mod scanner;
 pub mod token;
+pub mod value;
 
 pub use error::LoxError;
 pub use token::{Token, TokenKind};
 
-use ast::Stmt;
+use interpreter::Interpreter;
 use parser::Parser;
 
-/// Run a Lox source string and return everything the program produced.
-///
-/// Checkpoint 10 prints the parsed statement tree; the evaluator takes over
-/// once values exist.
+/// Run a Lox source string and return everything the program printed.
 pub fn run(source: &str) -> Result<String, LoxError> {
     let tokens = scanner::scan_tokens(source)?;
     let statements = Parser::new(tokens).parse()?;
-
-    let mut output = String::new();
-    for statement in statements {
-        output.push_str(&statement.to_sexpr());
-        output.push('\n');
-    }
-    Ok(output)
+    let mut interpreter = Interpreter::new();
+    interpreter.interpret(&statements)?;
+    Ok(interpreter.into_output())
 }
 
 #[cfg(test)]
@@ -31,9 +27,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn run_prints_an_ast() {
-        let output = run("1 * 2;").unwrap();
-        assert_eq!(output.trim(), "(* 1 2)");
+    fn run_prints_values() {
+        assert_eq!(run("print 1 + 2;").unwrap(), "3\n");
     }
 
     #[test]
@@ -46,5 +41,11 @@ mod tests {
     fn run_surfaces_parse_errors() {
         let error = run("1 *").unwrap_err();
         assert!(error.to_string().contains("parse error"));
+    }
+
+    #[test]
+    fn run_surfaces_runtime_errors() {
+        let error = run("print \"a\" + 1;").unwrap_err();
+        assert!(error.to_string().contains("runtime error"));
     }
 }

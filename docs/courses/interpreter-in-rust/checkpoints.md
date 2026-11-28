@@ -13,3 +13,4 @@
 | interp-ch-09-precedence | cargo test | 37 passed | equality, comparison, term, factor | `src/parser.rs`, `equality`, `comparison`, `term` |
 | interp-ch-10-statements | cargo test | 41 passed | var, print, blocks, expression statements | `src/parser.rs`, `declaration`, `statement`, `block` |
 | interp-ch-11-assignment | cargo test | 45 passed | assignment + target validation | `src/parser.rs`, `assignment`, `Expr::Assign` |
+| interp-ch-12-evaluator | cargo test | 52 unit + 1 golden | values + tree-walk evaluator | `src/value.rs`, `src/interpreter.rs`, `Value`, `Interpreter` |

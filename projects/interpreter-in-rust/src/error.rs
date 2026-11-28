@@ -16,4 +16,7 @@ pub enum LoxError {
         lexeme: String,
         message: String,
     },
+
+    #[error("[line {line}] runtime error: {message}")]
+    Runtime { line: usize, message: String },
 }
