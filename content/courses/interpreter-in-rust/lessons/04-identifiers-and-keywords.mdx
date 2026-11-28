@@ -1,0 +1,200 @@
+---
+title: Identifiers and Keywords
+module: scanning
+order: 4
+estMinutes: 30
+checkpoint: interp-ch-04-identifiers
+objectives:
+  - Apply maximal munch to consume a whole word
+  - Distinguish reserved keywords from user identifiers
+  - Test the first real language rule in the scanner
+---
+
+The scanner can now handle punctuation. But a language is mostly made of
+**words**: variable names, function names, and reserved keywords. This lesson
+teaches the scanner to read them.
+
+The rule sounds simple — read letters until they stop — but the order of
+operations is what makes it correct. The scanner must finish the entire word
+before it can decide whether that word is reserved.
+
+<Why>
+Keywords are identifiers the language reserved first. If the scanner checked
+for `if` character by character, it would have to know every keyword's prefix
+and would still misread `iff`. Consuming the whole word first gives one decision
+point and one rule: munch, then look up.
+</Why>
+
+<Callout type="definition">
+An **identifier** is a name the programmer invents: a variable, function, class,
+or parameter. It starts with a letter or underscore and continues with letters,
+digits, or underscores. A **keyword** is an identifier the language has reserved,
+so it can never be used as a name.
+</Callout>
+
+## One new dispatch arm
+
+The scanner already has a match over the first character. Identifiers get one
+guard arm; everything after the first character is handled by a loop.
+
+```rust title="src/scanner.rs"
+            ' ' | '\r' | '\t' => {}
+            '\n' => self.line += 1,
+
+            ch if ch.is_ascii_alphabetic() || ch == '_' => self.identifier(ch),
+
+            other => {
+                return Err(LoxError::Scan {
+                    line: self.line,
+                    message: format!("unexpected character '{other}'"),
+                });
+            }
+```
+
+The guard runs only when the character is a letter or underscore. Digits are
+deliberately absent: `42` is a number, and an identifier cannot start with a
+digit. That distinction is enforced by the dispatch table, not by the identifier
+loop.
+
+## Maximal munch
+
+The identifier method consumes every legal continuation character, then decides
+what the finished word is.
+
+```rust title="src/scanner.rs"
+    /// Maximal munch: consume every identifier character, then decide whether
+    /// the finished word is reserved.
+    fn identifier(&mut self, first: char) {
+        let mut lexeme = String::from(first);
+
+        loop {
+            let next = self.chars.peek().map(|(_, ch)| *ch);
+            match next {
+                Some(ch) if ch.is_ascii_alphanumeric() || ch == '_' => {
+                    lexeme.push(ch);
+                    self.chars.next();
+                }
+                _ => break,
+            }
+        }
+
+        let kind = TokenKind::keyword(&lexeme).unwrap_or(TokenKind::Identifier);
+        self.push(kind, &lexeme);
+    }
+```
+
+Three details carry the rule:
+
+- `peek()` looks without consuming. The loop copies the character out before
+  calling `next()`, so the mutable borrow ends before the cursor moves. That is
+  why the code reads `let next = ...` instead of holding a reference.
+- The continuation test includes digits. `baz2` is one identifier; `2baz` is a
+  number followed by an identifier.
+- The keyword lookup happens **after** the loop. `classy` is not `class` plus
+  `y`; it is one identifier that happens to start with a keyword.
+
+<Diagram
+  code={`flowchart LR
+  Start[Letter or _] --> Munch[Consume letters, digits, _]
+  Munch --> Word[Finished word]
+  Word --> Reserved{Reserved?}
+  Reserved -->|yes| Keyword[Keyword token]
+  Reserved -->|no| Identifier[Identifier token]`}
+  caption="Munch first, decide second: the whole word is the unit of lookup."
+/>
+
+<Callout type="gotcha">
+Maximal munch is not optional. If the scanner stopped at the first keyword
+prefix, `classy` would become `class` + `y` and the parser would see nonsense.
+The rule is: consume as much as possible, then classify.
+</Callout>
+
+## What the tests pin down
+
+The first test proves identifiers can contain letters, underscores, and digits.
+The second proves keywords only win when the whole word matches.
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn scans_identifiers() {
+        assert_eq!(
+            kinds("foo _bar baz2"),
+            vec![
+                TokenKind::Identifier,
+                TokenKind::Identifier,
+                TokenKind::Identifier,
+                TokenKind::Eof,
+            ]
+        );
+    }
+```
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn keywords_win_over_identifiers() {
+        assert_eq!(
+            kinds("class classy if iff"),
+            vec![
+                TokenKind::Class,
+                TokenKind::Identifier,
+                TokenKind::If,
+                TokenKind::Identifier,
+                TokenKind::Eof,
+            ]
+        );
+    }
+```
+
+Read the pairs: `class` is reserved, `classy` is not; `if` is reserved, `iff` is
+not. These two cases catch almost every maximal-munch bug.
+
+The lexeme must survive too, because diagnostics print it:
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn keywords_keep_their_lexeme() {
+        let tokens = scan("super");
+        assert_eq!(tokens[0].kind, TokenKind::Super);
+        assert_eq!(tokens[0].lexeme, "super");
+    }
+```
+
+<Callout type="worth-knowing">
+The scanner uses ASCII letters on purpose. `is_ascii_alphabetic` keeps the
+lexical rules small and makes the scanner's behaviour obvious. Supporting
+Unicode identifiers is a real design decision — it changes normalization,
+collation, and error messages — so it deserves an explicit choice, not an
+accidental one.
+</Callout>
+
+## Try it
+
+The CLI still prints the token stream. Scan `var answer = 42;` and you should
+see the keyword `Var`, an `Identifier("answer")`, an `Equal`, and then the
+scanner stop at `42` with an unexpected-character error — numbers are the next
+checkpoint.
+
+```sh
+echo 'var answer' > /tmp/words.lox
+cargo run -- /tmp/words.lox
+```
+
+<Challenge>
+Make identifiers Unicode-aware. Switch both guards from `is_ascii_alphabetic`
+and `is_ascii_alphanumeric` to their Unicode counterparts, then add a test for
+`café`. Before you run the tests, predict which existing tests still pass and
+whether `if` still scans as a keyword.
+</Challenge>
+
+<Callout type="hint">
+Keywords are still ASCII, so `if`, `class`, and `super` behave exactly as
+before. `café` becomes one identifier, and `CharIndices` still gives valid byte
+offsets because it walks character boundaries.
+</Callout>
+
+<Summary>
+The scanner now reads words: one guard for the first character, maximal munch
+for the rest, and a keyword lookup on the finished lexeme. The checkpoint
+**interp-ch-04-identifiers** proves `class` and `classy` are different words.
+Next, the other half of the vocabulary: numbers, strings, and comments.
+</Summary>
