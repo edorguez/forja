@@ -1,0 +1,300 @@
+---
+title: The Scanner Walks the Source
+module: scanning
+order: 3
+estMinutes: 30
+checkpoint: interp-ch-03-scanner
+objectives:
+  - Walk source text once with a peekable character cursor
+  - Emit single- and two-character tokens
+  - Track source lines and fail on unexpected characters
+---
+
+The vocabulary exists. Now something has to produce it. The scanner is the only
+stage that ever sees raw characters, and its output — a token stream — is what
+every later stage consumes.
+
+In this lesson you build the first real pass: punctuation, one- and
+two-character operators, whitespace, line tracking, and errors. Numbers,
+strings, identifiers, and comments arrive next.
+
+<Why>
+A scanner makes one left-to-right pass and never backtracks. The parser gets to
+think in tokens instead of characters, and error messages get a line number
+without the parser ever counting newlines. Keeping the scanner single-pass is
+also what makes it easy to test: for any input, the expected token list is
+explicit.
+</Why>
+
+<Callout type="definition">
+**Lexical analysis** is the process of grouping characters into tokens. The
+scanner decides where one token ends and the next begins; it does not decide
+what the tokens mean. That is the parser's job.
+</Callout>
+
+## A cursor over characters
+
+The scanner holds three things: a cursor into the source, the current line, and
+the tokens emitted so far.
+
+```rust title="src/scanner.rs"
+use crate::error::LoxError;
+use crate::token::{Token, TokenKind};
+
+/// Walks the source exactly once, producing a token stream.
+pub struct Scanner<'a> {
+    chars: std::iter::Peekable<std::str::CharIndices<'a>>,
+    line: usize,
+    tokens: Vec<Token>,
+}
+
+impl<'a> Scanner<'a> {
+    pub fn new(source: &'a str) -> Self {
+        Self {
+            chars: source.char_indices().peekable(),
+            line: 1,
+            tokens: Vec::new(),
+        }
+    }
+```
+
+`CharIndices` yields each `char` with its byte offset. The offset is not used
+yet, but the parser and runtime will eventually want spans. Wrapping it in
+`Peekable` gives the scanner one character of lookahead, which is exactly what
+two-character operators need.
+
+<Callout type="gotcha">
+Do not index the source as a byte slice to get "the next character". A `char`
+can be several bytes in UTF-8, and slicing in the middle panics. `CharIndices`
+walks characters and gives you valid byte offsets when you need them.
+</Callout>
+
+## The loop and the end marker
+
+`scan_tokens` consumes the iterator, dispatches each character, and appends an
+EOF token. EOF is not punctuation; it is the parser's guarantee that lookahead
+always has something to read.
+
+```rust title="src/scanner.rs"
+    /// The only public entry point: consume the source and return its tokens.
+    pub fn scan_tokens(mut self) -> Result<Vec<Token>, LoxError> {
+        while let Some((_, ch)) = self.chars.next() {
+            self.scan_token(ch)?;
+        }
+        self.tokens.push(Token::new(TokenKind::Eof, "", self.line));
+        Ok(self.tokens)
+    }
+```
+
+The EOF lexeme is empty, and its line is the line the scanner finished on. That
+is why `Token::eof` would be a reasonable helper, but this checkpoint keeps the
+constructor explicit.
+
+## Dispatch on one character
+
+`scan_token` is the scanner's decision table. Every arm either emits a token,
+skips whitespace, or returns a `Scan` error.
+
+```rust title="src/scanner.rs"
+    fn scan_token(&mut self, ch: char) -> Result<(), LoxError> {
+        match ch {
+            '(' => self.push(TokenKind::LeftParen, "("),
+            ')' => self.push(TokenKind::RightParen, ")"),
+            '{' => self.push(TokenKind::LeftBrace, "{"),
+            '}' => self.push(TokenKind::RightBrace, "}"),
+            ',' => self.push(TokenKind::Comma, ","),
+            '.' => self.push(TokenKind::Dot, "."),
+            '-' => self.push(TokenKind::Minus, "-"),
+            '+' => self.push(TokenKind::Plus, "+"),
+            ';' => self.push(TokenKind::Semicolon, ";"),
+            '*' => self.push(TokenKind::Star, "*"),
+            '/' => self.push(TokenKind::Slash, "/"),
+
+            '!' => self.two_char('=', TokenKind::BangEqual, TokenKind::Bang, "!=", "!"),
+            '=' => self.two_char('=', TokenKind::EqualEqual, TokenKind::Equal, "==", "="),
+            '<' => self.two_char('=', TokenKind::LessEqual, TokenKind::Less, "<=", "<"),
+            '>' => self.two_char('=', TokenKind::GreaterEqual, TokenKind::Greater, ">=", ">"),
+
+            ' ' | '\r' | '\t' => {}
+            '\n' => self.line += 1,
+
+            other => {
+                return Err(LoxError::Scan {
+                    line: self.line,
+                    message: format!("unexpected character '{other}'"),
+                });
+            }
+        }
+        Ok(())
+    }
+```
+
+Notice what is absent: no identifier, number, string, or comment handling yet.
+Those need loops of their own, so they get dedicated lessons. This checkpoint is
+the scanner's skeleton, and it already returns a correct token stream for the
+characters it knows.
+
+## One character of lookahead
+
+`!`, `=`, `<`, and `>` are ambiguous until you see the next character. `two_char`
+peeks once; if it matches, it consumes that character and emits the two-character
+kind. Otherwise it emits the single-character kind.
+
+```rust title="src/scanner.rs"
+    fn two_char(
+        &mut self,
+        expected: char,
+        two: TokenKind,
+        one: TokenKind,
+        two_lexeme: &'static str,
+        one_lexeme: &'static str,
+    ) {
+        let (kind, lexeme) = if self.matches(expected) {
+            (two, two_lexeme)
+        } else {
+            (one, one_lexeme)
+        };
+        self.push(kind, lexeme);
+    }
+
+    fn matches(&mut self, expected: char) -> bool {
+        if self.chars.peek().map(|(_, ch)| *ch) == Some(expected) {
+            self.chars.next();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn push(&mut self, kind: TokenKind, lexeme: &str) {
+        self.tokens.push(Token::new(kind, lexeme, self.line));
+    }
+```
+
+`matches` is the only place that peeks. Keeping lookahead in one helper means
+the rest of the scanner never has to reason about the cursor.
+
+<Diagram
+  code={`flowchart LR
+  Char[Next character] --> Dispatch{Dispatch}
+  Dispatch --> Push[Push a token]
+  Dispatch --> Space[Skip whitespace]
+  Dispatch --> Lookahead[Peek one character]
+  Lookahead --> Push
+  Dispatch --> Error[Scan error]`}
+  caption="Every character takes exactly one path; two-character operators take a peek."
+/>
+
+## What the scanner produces
+
+`run` now prints the token stream so you can inspect it from the CLI before the
+parser exists:
+
+```rust title="src/lib.rs"
+pub fn run(source: &str) -> Result<String, LoxError> {
+    let tokens = Scanner::new(source).scan_tokens()?;
+    let mut output = String::new();
+    for token in tokens {
+        output.push_str(&format!("{:?} '{}'\n", token.kind, token.lexeme));
+    }
+    Ok(output)
+}
+```
+
+For input `()+ !=`, the output is:
+
+```text
+LeftParen '('
+RightParen ')'
+Plus '+'
+BangEqual '!='
+Eof ''
+```
+
+That dump is the whole contract of this lesson. If the tokens are right, the
+parser can be built against them without guessing.
+
+<Callout type="hint">
+Run the scanner on an empty string. You should get exactly one token: `Eof`.
+If you get zero, the EOF push is missing; if you get a panic, the cursor ran
+past the end. Both are common first-pass bugs.
+</Callout>
+
+The error path is equally important. An unexpected character must name the line
+and the character:
+
+```rust title="src/error.rs"
+    #[error("[line {line}] scan error: {message}")]
+    Scan { line: usize, message: String },
+```
+
+<Callout type="worth-knowing">
+Line numbers start at 1, not 0. That is a human-facing convention; byte offsets
+stay 0-based because they are machine-facing. Mixing the two is a classic source
+of off-by-one error messages.
+</Callout>
+
+## Tests for the pass
+
+The scanner has four behaviours worth pinning down: every single-character
+token, both forms of every ambiguous operator, line tracking, and failure.
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn scans_two_character_operators() {
+        assert_eq!(
+            kinds("!= == <= >="),
+            vec![
+                TokenKind::BangEqual,
+                TokenKind::EqualEqual,
+                TokenKind::LessEqual,
+                TokenKind::GreaterEqual,
+                TokenKind::Eof,
+            ]
+        );
+        assert_eq!(
+            kinds("! = < >"),
+            vec![
+                TokenKind::Bang,
+                TokenKind::Equal,
+                TokenKind::Less,
+                TokenKind::Greater,
+                TokenKind::Eof,
+            ]
+        );
+    }
+```
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn tracks_lines() {
+        let tokens = scan("+\n-\n\n*");
+        assert_eq!(tokens[0].line, 1);
+        assert_eq!(tokens[1].line, 2);
+        assert_eq!(tokens[2].line, 4);
+        assert_eq!(tokens[3].kind, TokenKind::Eof);
+        assert_eq!(tokens[3].line, 4);
+    }
+```
+
+The line test uses two blank lines on purpose: the third token must report line
+4, not line 3. Count newlines, not tokens.
+
+<Challenge>
+Run the scanner on Windows-style input `+\r\n-`. Before you run it, predict
+whether the second token's line is 2 or 3. Then write a test that proves it.
+</Challenge>
+
+<Callout type="hint">
+`\r` is skipped as whitespace and only `\n` increments the line, so `\r\n`
+counts once. If you counted both, every error on a Windows file would point one
+line too far. The same rule returns in the string lesson.
+</Callout>
+
+<Summary>
+You built the scanner's single pass: a peekable character cursor, a dispatch
+table, one-character lookahead for compound operators, line tracking, and a
+precise scan error. The checkpoint **interp-ch-03-scanner** emits a correct token
+stream for punctuation and operators. Next, the scanner learns the words of the
+language: identifiers and keywords.
+</Summary>
