@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { assetUrl } from "../../lib/format";
 import styles from "./Diagram.module.scss";
 
 type MermaidProps = {
@@ -20,7 +21,7 @@ export function Diagram(props: DiagramProps) {
   if (props.type === "svg") {
     return (
       <figure className={styles.figure}>
-        <img src={props.src} alt={props.alt} className={styles.image} />
+        <img src={assetUrl(props.src)} alt={props.alt} className={styles.image} />
         {props.caption ? <figcaption>{props.caption}</figcaption> : null}
       </figure>
     );

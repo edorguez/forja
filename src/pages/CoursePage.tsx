@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { Badge } from "../components/ui/Badge";
 import { ProgressBar } from "../components/ui/ProgressBar";
 import { getCourse, groupLessons } from "../lib/content";
-import { formatMinutes, percent } from "../lib/format";
+import { formatMinutes, assetUrl, percent } from "../lib/format";
 import { countCompleted, isLessonComplete, useProgress } from "../lib/progress";
 import { NotFoundPage } from "./NotFoundPage";
 import styles from "./CoursePage.module.scss";
@@ -45,7 +45,7 @@ export function CoursePage() {
           <div className={styles.headerMain}>
             <div className={styles.metaRow}>
               <span className={styles.language}>
-                <img src={course.language.icon} alt="" width={20} height={20} />
+                <img src={assetUrl(course.language.icon)} alt="" width={20} height={20} />
                 {course.language.label}
               </span>
               <Badge tone="course">{course.level}</Badge>
@@ -73,7 +73,7 @@ export function CoursePage() {
         {course.hero ? (
           <figure className={styles.hero}>
             <img
-              src={course.hero}
+              src={assetUrl(course.hero)}
               alt={`${course.title} course artwork`}
               width={1600}
               height={900}

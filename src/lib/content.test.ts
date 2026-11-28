@@ -33,4 +33,10 @@ describe("content bundles", () => {
       expect(bundle.course.language.icon).toMatch(/^\/icons\/[a-z0-9-]+\.svg$/);
     }
   });
+
+  it("ships course bookends for the flagship", () => {
+    const bundle = getCourses().find((entry) => entry.course.slug === "interpreter-in-rust");
+    expect(bundle?.intro).toBeDefined();
+    expect(bundle?.conclusion).toBeDefined();
+  });
 });

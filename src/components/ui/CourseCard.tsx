@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import type { CourseBundle } from "../../lib/content";
-import { formatMinutes } from "../../lib/format";
+import { assetUrl, formatMinutes } from "../../lib/format";
 import { Badge } from "./Badge";
 import { ProgressBar } from "./ProgressBar";
 import styles from "./CourseCard.module.scss";
@@ -23,7 +23,7 @@ export function CourseCard({ bundle, completed }: CourseCardProps) {
     >
       <div className={styles.top}>
         <span className={styles.language}>
-          <img src={course.language.icon} alt="" width={22} height={22} />
+          <img src={assetUrl(course.language.icon)} alt="" width={22} height={22} />
           {course.language.label}
         </span>
         <span className={styles.badges}>
