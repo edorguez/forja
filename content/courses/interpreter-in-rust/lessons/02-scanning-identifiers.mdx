@@ -1,0 +1,43 @@
+---
+title: Scanning Identifiers and Keywords
+module: scanning
+order: 2
+estMinutes: 20
+checkpoint: ch-02-identifiers
+objectives:
+  - Recognize identifiers with maximal munch
+  - Distinguish keywords from identifiers
+  - Test that reserved words cannot be used as names
+draft: true
+---
+
+An identifier starts with a letter or an underscore and continues with letters, digits or underscores. The rule is **maximal munch**: consume as much as possible before deciding.
+
+<Why>
+Keywords are just identifiers that the language reserved earlier. Recognizing them in the scanner — instead of the parser — keeps the grammar small and makes every later stage read like prose.
+</Why>
+
+```rust title="src/scanner.rs" {2-6}
+fn identifier(&mut self) -> Token {
+    while let Some(ch) = self.peek() {
+        if ch.is_alphanumeric() || ch == '_' {
+            self.advance();
+        } else {
+            break;
+        }
+    }
+    self.make_token(self.keyword_or_identifier())
+}
+```
+
+<Callout type="gotcha">
+`is_alphanumeric()` accepts Unicode letters. That is a fine choice, but decide it deliberately and write it down — your parser and error messages will inherit the decision.
+</Callout>
+
+<Challenge>
+Make `fn` and `let` keywords while leaving `fnn` an identifier. Write the test first.
+</Challenge>
+
+<Summary>
+The scanner now has one real language rule: reserved words are recognized before the parser ever sees them. The checkpoint **ch-02-identifiers** is green.
+</Summary>

@@ -4,7 +4,28 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>forja</title>
+    <meta name="theme-color" content="#101014" />
+    <meta
+      name="description"
+      content="Forja — learn by building. Free, project-based courses that end every lesson with working, tested code."
+    />
+    <title>Forja — Learn by building</title>
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("forja:theme");
+          var theme =
+            stored === "light" || stored === "dark"
+              ? stored
+              : window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          document.documentElement.dataset.theme = theme;
+        } catch (error) {
+          document.documentElement.dataset.theme = "light";
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

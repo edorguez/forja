@@ -1,0 +1,58 @@
+.figure {
+  margin: 1.85rem 0;
+  border: var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-hard-sm);
+  overflow: hidden;
+
+  figcaption {
+    border-top: 2px solid var(--line);
+    padding: 0.45rem 0.9rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--fg-muted);
+    background: var(--bg-sunken);
+  }
+}
+
+.canvas {
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background: #f7f7f0;
+  color: #101014;
+  min-height: 140px;
+  overflow-x: auto;
+}
+
+.svg {
+  width: 100%;
+
+  svg {
+    margin-inline: auto;
+    height: auto;
+    max-width: 100%;
+  }
+}
+
+.loading {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: #57575f;
+}
+
+.fallback {
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  color: #101014;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+}
+
+.image {
+  width: 100%;
+  height: auto;
+}

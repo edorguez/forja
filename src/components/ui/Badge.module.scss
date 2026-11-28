@@ -1,0 +1,32 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  padding: 0.12rem 0.55rem;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.5;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.accent {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.course {
+  background: var(--accent-course);
+  color: #101014;
+}
+
+.inverse {
+  background: var(--fg);
+  color: var(--bg);
+}

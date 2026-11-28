@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "slug": "interpreter-in-rust",
+  "title": "Build an Interpreter in Rust",
+  "tagline": "From source text to a working tree-walk interpreter — one tested lesson at a time.",
+  "description": "Build a Lox-like interpreter in Rust from scratch: scanner, parser, AST, evaluator, environments, closures and classes. Every lesson ends with a checkpoint that compiles and passes its tests.",
+  "language": {
+    "id": "rust",
+    "label": "Rust",
+    "icon": "/icons/rust.svg",
+    "accent": "#DE6E2E"
+  },
+  "level": "intermediate",
+  "prerequisites": [
+    "Ownership and borrowing",
+    "Enums and pattern matching",
+    "Traits",
+    "Cargo basics"
+  ],
+  "outcomes": [
+    "Scan source text into tokens",
+    "Parse tokens into an AST with a recursive-descent parser",
+    "Evaluate expressions, statements, closures and classes",
+    "Read and extend a complete, tested interpreter codebase"
+  ],
+  "topics": ["parsing", "AST", "tree-walk interpreter", "closures", "language design"],
+  "project": {
+    "repo": "projects/interpreter-in-rust",
+    "checkpointPrefix": "ch-",
+    "testCommand": "cargo test"
+  },
+  "theme": {
+    "accent": "#DE6E2E"
+  },
+  "modules": [
+    {
+      "slug": "scanning",
+      "title": "Scanning",
+      "summary": "Turn raw source text into a stream of tokens."
+    }
+  ]
+}
