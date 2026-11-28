@@ -1,0 +1,324 @@
+---
+title: Recursive Descent
+module: parsing
+order: 8
+estMinutes: 40
+checkpoint: interp-ch-08-expressions
+objectives:
+  - Parse literals, grouping, unary operators, and multiplication
+  - Encode left associativity with a loop and nesting with recursion
+  - Report parse errors at the offending token
+---
+
+The AST exists. Now a parser has to build it from tokens. This lesson starts
+with the smallest useful expression grammar: literals, grouping, unary
+operators, and multiplication/division. Addition and comparison arrive next,
+but the machinery you build here is the parser for the whole language.
+
+This is **recursive descent**: one method per grammar rule, with the methods
+calling each other in the same order the grammar defines.
+
+<Why>
+Recursive descent is the most direct parser design. The grammar becomes code:
+a `factor` calls `unary`, `unary` calls `primary`, and a loop handles left
+associativity. There is no generated table to debug and no separate grammar
+language to keep in sync. One token of lookahead is enough for this grammar,
+which is why every decision can be made by peeking at the current token.
+</Why>
+
+<Callout type="definition">
+**Recursive descent** is a parsing strategy where each nonterminal in the
+grammar is a function, and the function recursively parses its subexpressions.
+**LL(1)** means the parser can choose a rule by looking at one token.
+</Callout>
+
+## The parser holds a cursor and a counter
+
+```rust title="src/parser.rs"
+/// Recursive-descent parser. Each grammar rule is one method; the method
+/// layering encodes precedence directly in the call graph.
+pub struct Parser {
+    tokens: Vec<Token>,
+    current: usize,
+    next_id: usize,
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Token>) -> Self {
+        Self {
+            tokens,
+            current: 0,
+            next_id: 0,
+        }
+    }
+```
+
+`current` is the parser's cursor. `next_id` hands out the stable expression ids
+the AST reserves for name-bearing nodes. At this checkpoint only identifiers use
+them, but the counter is already in place.
+
+## Entry points
+
+`parse_expression` is for tests and for contexts that need one expression.
+`parse` is the pipeline entry point; at this checkpoint the whole source is a
+single expression.
+
+```rust title="src/parser.rs"
+    /// Parse a single expression and require the token stream to end.
+    pub fn parse_expression(mut self) -> Result<Expr, LoxError> {
+        let expr = self.expression()?;
+        self.consume(TokenKind::Eof, "expect end of expression")?;
+        Ok(expr)
+    }
+
+    /// Checkpoint 8 has no statement grammar yet; the whole source is one
+    /// expression.
+    pub fn parse(mut self) -> Result<Vec<crate::ast::Stmt>, LoxError> {
+        let expr = self.expression()?;
+        self.consume(TokenKind::Eof, "expect end of expression")?;
+        Ok(vec![crate::ast::Stmt::Expression(expr)])
+    }
+```
+
+Both paths consume the whole stream. A parser that returns after the first
+expression would silently ignore the rest of a file, which is the worst kind of
+bug: the program looks accepted but is truncated.
+
+## The expression methods
+
+At this checkpoint, `expression` goes straight to `factor`. That temporary
+shortcut is the lesson's honest boundary: there is no addition yet.
+
+```rust title="src/parser.rs"
+    fn expression(&mut self) -> Result<Expr, LoxError> {
+        self.factor()
+    }
+
+    fn factor(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.unary()?;
+
+        while self.matches(&[TokenKind::Star, TokenKind::Slash]) {
+            let operator = self.previous();
+            let right = self.unary()?;
+            expr = Expr::Binary {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+```
+
+The `while` loop is what makes `1 * 2 / 3` left-associative. Each iteration wraps
+the expression built so far in a new binary node, so the tree becomes
+`(/ (* 1 2) 3)`, not `(* 1 (/ 2 3))`.
+
+Unary is recursive because `!!true` is a unary around a unary:
+
+```rust title="src/parser.rs"
+    fn unary(&mut self) -> Result<Expr, LoxError> {
+        if self.matches(&[TokenKind::Bang, TokenKind::Minus]) {
+            let operator = self.previous();
+            let right = self.unary()?;
+            return Ok(Expr::Unary {
+                operator,
+                right: Box::new(right),
+            });
+        }
+
+        self.primary()
+    }
+```
+
+`primary` is the base case: literals, identifiers, and parenthesized
+expressions. The parentheses recurse back to `expression`, which is why grouping
+can contain any expression.
+
+```rust title="src/parser.rs"
+    fn primary(&mut self) -> Result<Expr, LoxError> {
+        if self.matches(&[TokenKind::False]) {
+            return Ok(Expr::Literal(Literal::Bool(false)));
+        }
+        if self.matches(&[TokenKind::True]) {
+            return Ok(Expr::Literal(Literal::Bool(true)));
+        }
+        if self.matches(&[TokenKind::Nil]) {
+            return Ok(Expr::Literal(Literal::Nil));
+        }
+
+        if self.matches(&[TokenKind::Number]) {
+            let token = self.previous();
+            let value = token
+                .lexeme
+                .parse::<f64>()
+                .map_err(|_| self.error(&token, "invalid number"))?;
+            return Ok(Expr::Literal(Literal::Number(value)));
+        }
+
+        if self.matches(&[TokenKind::String]) {
+            let token = self.previous();
+            return Ok(Expr::Literal(Literal::String(decode_string(&token.lexeme))));
+        }
+
+        if self.matches(&[TokenKind::Identifier]) {
+            let name = self.previous();
+            let id = self.fresh_id();
+            return Ok(Expr::Variable { name, id });
+        }
+
+        if self.matches(&[TokenKind::LeftParen]) {
+            let expr = self.expression()?;
+            self.consume(TokenKind::RightParen, "expect ')' after expression")?;
+            return Ok(Expr::Grouping(Box::new(expr)));
+        }
+
+        Err(self.error(&self.peek(), "expect expression"))
+    }
+```
+
+The string arm calls `decode_string`, which strips the quotes and resolves the
+escapes the scanner preserved. That function lives at the bottom of the parser
+file; the scanner deliberately did not decode.
+
+<Diagram
+  code={`flowchart TD
+  Expr[expression] --> Factor[factor]
+  Factor --> Unary[unary]
+  Unary --> Primary[primary]
+  Primary --> Literal[literal]
+  Primary --> Variable[identifier]
+  Primary --> Group[grouping → expression]`}
+  caption="The call graph is the grammar: each arrow is a rule calling a tighter rule."
+/>
+
+## The cursor helpers
+
+The parser's other methods exist to make token handling boring:
+
+```rust title="src/parser.rs"
+    fn matches(&mut self, kinds: &[TokenKind]) -> bool {
+        if kinds.contains(&self.peek_kind()) {
+            self.current += 1;
+            true
+        } else {
+            false
+        }
+    }
+```
+
+```rust title="src/parser.rs"
+    fn consume(&mut self, kind: TokenKind, message: &str) -> Result<Token, LoxError> {
+        if self.check(kind) {
+            return Ok(self.advance());
+        }
+        Err(self.error(&self.peek(), message))
+    }
+```
+
+`matches` advances only when it matches. `consume` is the asserting version:
+either it returns the token or a parse error at the current position. That
+distinction keeps grammar methods readable.
+
+<Callout type="gotcha">
+`peek()` returns a clone of the token, not a reference. That is deliberate: the
+parser mutates its cursor constantly, and holding a borrow into `tokens` while
+advancing would fight the borrow checker. Tokens are small; clones are cheap and
+keep the control flow obvious.
+</Callout>
+
+<Callout type="worth-knowing">
+The parser stops at the first error. No synchronization, no recovery, no second
+message. For a first interpreter that is a deliberate simplification: the error
+points at the token that broke the rule, and the caller decides whether to
+continue (the REPL does) or exit (a file run does).
+</Callout>
+
+## What the CLI shows
+
+`run` parses one expression and prints its S-expression:
+
+```rust title="src/lib.rs"
+pub fn run(source: &str) -> Result<String, LoxError> {
+    let tokens = scanner::scan_tokens(source)?;
+    let statements = Parser::new(tokens).parse()?;
+
+    let mut output = String::new();
+    for statement in statements {
+        match statement {
+            Stmt::Expression(expr) => {
+                output.push_str(&expr.to_sexpr());
+                output.push('\n');
+            }
+            other => {
+                output.push_str(&format!("{other:?}\n"));
+            }
+        }
+    }
+    Ok(output)
+}
+```
+
+```sh
+cargo run -- /tmp/mul.lox   # file contains: 1 * 2 / 3
+```
+
+```text
+(/ (* 1 2) 3)
+```
+
+That output is the parser's whole contract at this checkpoint.
+
+## Tests
+
+The tests cover the three shapes this grammar can build: a multiplicative
+chain, unary nesting, and grouping.
+
+```rust title="src/parser.rs"
+    #[test]
+    fn parses_factor_left_associatively() {
+        assert_eq!(parse("1 * 2 / 3").to_sexpr(), "(/ (* 1 2) 3)");
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn parses_unary_before_factor() {
+        assert_eq!(parse("-1 * 2").to_sexpr(), "(* (- 1) 2)");
+        assert_eq!(parse("!!true").to_sexpr(), "(! (! true))");
+    }
+```
+
+The error tests matter as much as the success tests:
+
+```rust title="src/parser.rs"
+    #[test]
+    fn reports_a_missing_parenthesis() {
+        let tokens = scanner::scan_tokens("(1 * 2").unwrap();
+        let error = Parser::new(tokens).parse_expression().unwrap_err();
+        assert!(error.to_string().contains("expect ')'"));
+    }
+```
+
+<Challenge>
+Add a `%` modulo operator end to end: a `TokenKind::Percent` variant, a scanner
+arm for `%`, and a `factor` arm that parses it. Then parse `5 % 2` and print the
+S-expression. Before you start, predict which stages must change and which tests
+remain untouched.
+</Challenge>
+
+<Callout type="hint">
+The token vocabulary, the scanner, and the parser each need one line. The AST
+does not: modulo is another `Expr::Binary`. If you find yourself adding a new AST
+node, you are modelling the operator as a special case instead of reusing the
+binary shape.
+</Callout>
+
+<Summary>
+You built the recursive-descent core: a cursor, entry points that consume the
+whole stream, a left-associative factor loop, recursive unary parsing, and a
+primary that handles literals, identifiers, and grouping. The checkpoint
+**interp-ch-08-expressions** prints correct trees for the grammar it covers.
+Next, the grammar grows upward: addition, comparison, and equality.
+</Summary>
