@@ -1,0 +1,298 @@
+---
+title: Values and the Tree-Walk
+module: evaluating
+order: 12
+estMinutes: 35
+checkpoint: interp-ch-12-evaluator
+objectives:
+  - Model runtime values as a Rust enum
+  - Evaluate literals, grouping, unary, and binary expressions
+  - Report runtime type errors with the offending token
+---
+
+The parser produces trees. Now a program has to produce answers. This lesson
+introduces the runtime's **values** and the evaluator that turns an expression
+tree into one.
+
+No variables yet. This checkpoint covers literals, grouping, arithmetic,
+strings, comparisons, and `print` — enough to run real expressions and to prove
+the golden-test harness end to end.
+
+<Why>
+The AST models syntax; values model what a running program manipulates. They are
+different types on purpose: a `Literal::Number` in the tree is a source-level
+constant, while a `Value::Number` is a runtime result that can be added,
+compared, and eventually stored in a variable. Keeping them separate prevents
+syntax nodes from leaking into the runtime.
+</Why>
+
+<Callout type="definition">
+A **value** is what an expression evaluates to at runtime: `nil`, a boolean, a
+number, a string, and later functions, classes, and instances. The evaluator is
+the function that maps an expression tree to a value.
+</Callout>
+
+## Values are an enum
+
+```rust title="src/value.rs"
+#[derive(Clone)]
+pub enum Value {
+    Nil,
+    Bool(bool),
+    Number(f64),
+    String(Rc<str>),
+    Function(Rc<LoxFunction>),
+    Native(Rc<NativeFunction>),
+    Class(Rc<LoxClass>),
+    Instance(Rc<RefCell<LoxInstance>>),
+}
+```
+
+The first four variants are the ones this checkpoint produces. The rest are
+declared now so later lessons add behaviour, not a new value type. `Rc<str>` makes
+string cloning cheap, which matters every time a value is passed to a function.
+
+`Value` derives `Clone` but not `PartialEq`: equality in the language is not
+Rust's structural equality. Functions and classes compare by identity, and `NaN`
+breaks the usual numeric assumptions. The language gets its own equality
+function:
+
+```rust title="src/value.rs"
+/// Language equality: values compare structurally, callables by identity.
+pub fn values_equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Nil, Value::Nil) => true,
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::Number(a), Value::Number(b)) => a == b,
+        (Value::String(a), Value::String(b)) => a == b,
+        (Value::Function(a), Value::Function(b)) => Rc::ptr_eq(a, b),
+        (Value::Native(a), Value::Native(b)) => Rc::ptr_eq(a, b),
+        (Value::Class(a), Value::Class(b)) => Rc::ptr_eq(a, b),
+        (Value::Instance(a), Value::Instance(b)) => Rc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+```
+
+<Callout type="gotcha">
+`values_equal` is not `==` on `Value`. Two classes with the same name and methods
+are still different classes; two numbers are equal by value. Mixing the two
+notions is how languages end up with surprising equality.
+</Callout>
+
+## Truthiness and printing
+
+The language needs two small policies: what counts as true, and how a value
+prints.
+
+```rust title="src/value.rs"
+    /// Every value is truthy except `nil` and `false`.
+    pub fn is_truthy(&self) -> bool {
+        !matches!(self, Value::Nil | Value::Bool(false))
+    }
+```
+
+```rust title="src/value.rs"
+pub fn format_number(number: f64) -> String {
+    if number.is_finite() && number.fract() == 0.0 {
+        format!("{number:.0}")
+    } else {
+        format!("{number}")
+    }
+}
+```
+
+`format_number` prints `3`, not `3.0`, for whole numbers. That is a human-facing
+choice; floating-point values still use `f64` internally. `Display` delegates to
+this helper, so `print` and error messages agree.
+
+## The interpreter and its output
+
+```rust title="src/interpreter.rs"
+/// Walks the AST and produces values. Checkpoint 12 covers expressions,
+/// literals and `print`; environments arrive in the next checkpoint.
+pub struct Interpreter {
+    output: String,
+}
+
+impl Interpreter {
+    pub fn new() -> Self {
+        Self {
+            output: String::new(),
+        }
+    }
+
+    pub fn interpret(&mut self, statements: &[Stmt]) -> Result<(), LoxError> {
+        for statement in statements {
+            self.execute(statement)?;
+        }
+        Ok(())
+    }
+
+    pub fn into_output(self) -> String {
+        self.output
+    }
+```
+
+The implemented statement arms evaluate, print, and run blocks in order:
+
+```rust title="src/interpreter.rs"
+            Stmt::Expression(expr) => {
+                self.evaluate(expr)?;
+            }
+            Stmt::Print(expr) => {
+                let value = self.evaluate(expr)?;
+                self.output.push_str(&format!("{value}\n"));
+            }
+            Stmt::Block(statements) => {
+                for statement in statements {
+                    self.execute(statement)?;
+                }
+            }
+```
+
+Expression statements evaluate and discard; `print` evaluates and appends.
+Blocks run their statements in order. At this checkpoint `var`, control flow,
+functions, and classes return "not available yet" errors; each is a later
+checkpoint, not a hidden partial implementation.
+
+## Evaluating an expression
+
+```rust title="src/interpreter.rs"
+            Expr::Literal(literal) => Ok(match literal {
+                Literal::Nil => Value::Nil,
+                Literal::Bool(value) => Value::Bool(*value),
+                Literal::Number(value) => Value::Number(*value),
+                Literal::String(value) => Value::String(Rc::from(value.as_str())),
+            }),
+            Expr::Grouping(inner) => self.evaluate(inner),
+            Expr::Unary { operator, right } => {
+                let right = self.evaluate(right)?;
+                match operator.kind {
+                    TokenKind::Bang => Ok(Value::Bool(!right.is_truthy())),
+                    TokenKind::Minus => match right {
+                        Value::Number(number) => Ok(Value::Number(-number)),
+                        _ => Err(self.runtime_error(operator, "operand must be a number")),
+                    },
+                    _ => Err(self.runtime_error(operator, "unsupported unary operator")),
+                }
+            }
+            Expr::Binary {
+                left,
+                operator,
+                right,
+            } => {
+                let left = self.evaluate(left)?;
+                let right = self.evaluate(right)?;
+                self.evaluate_binary(left, operator, right)
+            }
+```
+
+Evaluation is the tree walk: literals become values, grouping disappears, unary
+applies one operator, and binary evaluates both children before dispatching.
+
+```rust title="src/interpreter.rs"
+            TokenKind::Plus => match (left, right) {
+                (Value::Number(a), Value::Number(b)) => Ok(Value::Number(a + b)),
+                (Value::String(a), Value::String(b)) => {
+                    Ok(Value::String(Rc::from(format!("{a}{b}"))))
+                }
+                _ => Err(self.runtime_error(
+                    operator,
+                    "operands must be two numbers or two strings",
+                )),
+            },
+```
+
+`+` is overloaded for numbers and strings, but not for mixtures. `"a" + 1` is a
+runtime error, and the error names the operator token.
+
+<Diagram
+  code={`flowchart LR
+  Tree[Expression tree] --> Eval[evaluate]
+  Eval --> Literal[Value::Literal]
+  Eval --> Unary[Value + operator]
+  Eval --> Binary[Value + Value + operator]
+  Binary --> Result[Value]`}
+  caption="Evaluation is a post-order walk: children first, then the operator."
+/>
+
+## Runtime errors
+
+```rust title="src/error.rs"
+    #[error("[line {line}] runtime error: {message}")]
+    Runtime { line: usize, message: String },
+```
+
+A runtime error is not a panic. It unwinds the current interpretation, carries a
+line, and lets the CLI print it or the REPL continue. The evaluator's
+`runtime_error` helper takes the offending token, so `"a" + 1` points at `+`.
+
+<Callout type="worth-knowing">
+Division by zero is not a runtime error here. `f64` produces infinity, and the
+language prints `inf`. Whether that is acceptable is a language-design decision;
+the challenge asks you to change it.
+</Callout>
+
+## The pipeline and golden tests
+
+```rust title="src/lib.rs"
+pub fn run(source: &str) -> Result<String, LoxError> {
+    let tokens = scanner::scan_tokens(source)?;
+    let statements = Parser::new(tokens).parse()?;
+    let mut interpreter = Interpreter::new();
+    interpreter.interpret(&statements)?;
+    Ok(interpreter.into_output())
+}
+```
+
+The first golden fixture exercises the real binary:
+
+```text
+print 1 + 2 * 3;
+print (1 + 2) * 3;
+print -5 + 2;
+```
+
+```text
+7
+9
+-3
+```
+
+The integration test runs the binary and compares stdout. That is a stronger
+claim than a unit test: it proves the scanner, parser, evaluator, and CLI agree.
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn evaluates_strings_and_concatenation() {
+        assert_eq!(run("print \"hello\" + \", world\";").unwrap(), "hello, world\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn rejects_mixed_addition() {
+        let error = run("print \"a\" + 1;").unwrap_err();
+        assert!(error.to_string().contains("two numbers or two strings"));
+    }
+```
+
+<Challenge>
+Make division by zero a runtime error with the message `division by zero` and the
+operator's line. Add a unit test and a CLI error test. Before coding, decide
+whether `0 / 0` should report the same error and defend the choice.
+</Challenge>
+
+<Callout type="hint">
+Check the divisor in the `Slash` arm before dividing. `0 / 0` is also a division
+by zero; treating it as `NaN` is a choice, but an error is more useful in a
+teaching language.
+</Callout>
+
+<Summary>
+You built the runtime's value type and the evaluator for literals, grouping,
+unary, binary, and `print`, with line-aware runtime errors and a golden CLI test.
+The checkpoint **interp-ch-12-evaluator** turns trees into answers. Next,
+variables need somewhere to live: environments.
+</Summary>
