@@ -12,23 +12,16 @@ use parser::Parser;
 
 /// Run a Lox source string and return everything the program produced.
 ///
-/// Checkpoint 8 prints the parsed AST as an S-expression; the evaluator takes
-/// over once statements exist.
+/// Checkpoint 10 prints the parsed statement tree; the evaluator takes over
+/// once values exist.
 pub fn run(source: &str) -> Result<String, LoxError> {
     let tokens = scanner::scan_tokens(source)?;
     let statements = Parser::new(tokens).parse()?;
 
     let mut output = String::new();
     for statement in statements {
-        match statement {
-            Stmt::Expression(expr) => {
-                output.push_str(&expr.to_sexpr());
-                output.push('\n');
-            }
-            other => {
-                output.push_str(&format!("{other:?}\n"));
-            }
-        }
+        output.push_str(&statement.to_sexpr());
+        output.push('\n');
     }
     Ok(output)
 }
@@ -39,7 +32,7 @@ mod tests {
 
     #[test]
     fn run_prints_an_ast() {
-        let output = run("1 * 2").unwrap();
+        let output = run("1 * 2;").unwrap();
         assert_eq!(output.trim(), "(* 1 2)");
     }
 

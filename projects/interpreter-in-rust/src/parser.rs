@@ -1,4 +1,4 @@
-use crate::ast::{Expr, Literal};
+use crate::ast::{Expr, Literal, Stmt};
 use crate::error::LoxError;
 use crate::token::{Token, TokenKind};
 
@@ -26,12 +26,65 @@ impl Parser {
         Ok(expr)
     }
 
-    /// Checkpoint 8 has no statement grammar yet; the whole source is one
-    /// expression.
-    pub fn parse(mut self) -> Result<Vec<crate::ast::Stmt>, LoxError> {
+    /// Checkpoint 10 parses a sequence of statements and declarations.
+    pub fn parse(mut self) -> Result<Vec<Stmt>, LoxError> {
+        let mut statements = Vec::new();
+        while !self.is_at_end() {
+            statements.push(self.declaration()?);
+        }
+        Ok(statements)
+    }
+
+    fn declaration(&mut self) -> Result<Stmt, LoxError> {
+        if self.matches(&[TokenKind::Var]) {
+            return self.var_declaration();
+        }
+        self.statement()
+    }
+
+    fn statement(&mut self) -> Result<Stmt, LoxError> {
+        if self.matches(&[TokenKind::Print]) {
+            return self.print_statement();
+        }
+        if self.matches(&[TokenKind::LeftBrace]) {
+            return self.block();
+        }
+        self.expression_statement()
+    }
+
+    fn block(&mut self) -> Result<Stmt, LoxError> {
+        let mut statements = Vec::new();
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            statements.push(self.declaration()?);
+        }
+        self.consume(TokenKind::RightBrace, "expect '}' after block")?;
+        Ok(Stmt::Block(statements))
+    }
+
+    fn var_declaration(&mut self) -> Result<Stmt, LoxError> {
+        let name = self.consume(TokenKind::Identifier, "expect variable name")?;
+        let initializer = if self.matches(&[TokenKind::Equal]) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        self.consume(
+            TokenKind::Semicolon,
+            "expect ';' after variable declaration",
+        )?;
+        Ok(Stmt::Var { name, initializer })
+    }
+
+    fn print_statement(&mut self) -> Result<Stmt, LoxError> {
+        let value = self.expression()?;
+        self.consume(TokenKind::Semicolon, "expect ';' after value")?;
+        Ok(Stmt::Print(value))
+    }
+
+    fn expression_statement(&mut self) -> Result<Stmt, LoxError> {
         let expr = self.expression()?;
-        self.consume(TokenKind::Eof, "expect end of expression")?;
-        Ok(vec![crate::ast::Stmt::Expression(expr)])
+        self.consume(TokenKind::Semicolon, "expect ';' after expression")?;
+        Ok(Stmt::Expression(expr))
     }
 
     fn expression(&mut self) -> Result<Expr, LoxError> {
@@ -319,5 +372,39 @@ mod tests {
         let tokens = scanner::scan_tokens("1 *").unwrap();
         let error = Parser::new(tokens).parse_expression().unwrap_err();
         assert!(error.to_string().contains("expect expression"));
+    }
+
+    fn parse_program(source: &str) -> Vec<Stmt> {
+        let tokens = scanner::scan_tokens(source).expect("source should scan");
+        Parser::new(tokens).parse().expect("source should parse")
+    }
+
+    #[test]
+    fn parses_variables_prints_and_blocks() {
+        let statements = parse_program("var a = 1; print a; { var b = 2; }");
+        assert_eq!(statements.len(), 3);
+        assert_eq!(statements[0].to_sexpr(), "(var a 1)");
+        assert_eq!(statements[1].to_sexpr(), "(print a)");
+        assert_eq!(statements[2].to_sexpr(), "(block (var b 2))");
+    }
+
+    #[test]
+    fn variables_can_be_uninitialized() {
+        let statements = parse_program("var a;");
+        assert_eq!(statements[0].to_sexpr(), "(var a)");
+    }
+
+    #[test]
+    fn requires_a_semicolon_after_a_statement() {
+        let tokens = scanner::scan_tokens("print 1").unwrap();
+        let error = Parser::new(tokens).parse().unwrap_err();
+        assert!(error.to_string().contains("expect ';' after value"));
+    }
+
+    #[test]
+    fn requires_a_closing_brace() {
+        let tokens = scanner::scan_tokens("{ var a = 1;").unwrap();
+        let error = Parser::new(tokens).parse().unwrap_err();
+        assert!(error.to_string().contains("expect '}' after block"));
     }
 }

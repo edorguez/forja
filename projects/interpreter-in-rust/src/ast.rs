@@ -168,6 +168,99 @@ impl Expr {
     }
 }
 
+impl Stmt {
+    /// A readable S-expression form for tests and the CLI.
+    pub fn to_sexpr(&self) -> String {
+        match self {
+            Stmt::Expression(expr) => expr.to_sexpr(),
+            Stmt::Print(expr) => format!("(print {})", expr.to_sexpr()),
+            Stmt::Var { name, initializer } => match initializer {
+                Some(expr) => format!("(var {} {})", name.lexeme, expr.to_sexpr()),
+                None => format!("(var {})", name.lexeme),
+            },
+            Stmt::Block(statements) => {
+                let body = statements
+                    .iter()
+                    .map(Stmt::to_sexpr)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if body.is_empty() {
+                    "(block)".to_string()
+                } else {
+                    format!("(block {body})")
+                }
+            }
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                let mut out = format!(
+                    "(if {} {}",
+                    condition.to_sexpr(),
+                    then_branch.to_sexpr()
+                );
+                if let Some(else_branch) = else_branch {
+                    out.push(' ');
+                    out.push_str(&else_branch.to_sexpr());
+                }
+                out.push(')');
+                out
+            }
+            Stmt::While { condition, body } => {
+                format!("(while {} {})", condition.to_sexpr(), body.to_sexpr())
+            }
+            Stmt::Function(decl) => {
+                let params = decl
+                    .params
+                    .iter()
+                    .map(|param| param.lexeme.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let body = decl
+                    .body
+                    .iter()
+                    .map(Stmt::to_sexpr)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("(fun {} ({}) {})", decl.name.lexeme, params, body)
+            }
+            Stmt::Return { value, .. } => match value {
+                Some(expr) => format!("(return {})", expr.to_sexpr()),
+                None => "(return)".to_string(),
+            },
+            Stmt::Class {
+                name,
+                superclass,
+                methods,
+            } => {
+                let mut out = String::from("(class ");
+                out.push_str(&name.lexeme);
+                if let Some(superclass) = superclass {
+                    out.push_str(&format!(" < {}", superclass.to_sexpr()));
+                }
+                for method in methods {
+                    let params = method
+                        .params
+                        .iter()
+                        .map(|param| param.lexeme.clone())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let body = method
+                        .body
+                        .iter()
+                        .map(Stmt::to_sexpr)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    out.push_str(&format!(" ({} ({}) {})", method.name.lexeme, params, body));
+                }
+                out.push(')');
+                out
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
