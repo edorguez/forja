@@ -1,0 +1,207 @@
+---
+title: "Closures: Functions That Remember"
+module: evaluating
+order: 16
+estMinutes: 40
+checkpoint: interp-ch-16-closures
+objectives:
+  - Capture the environment where a function was declared
+  - Explain why the captured scope outlives the call that created it
+  - Distinguish shared closure state from a copied snapshot
+---
+
+Functions work, but they have a limitation: a function declared inside another
+function cannot see the outer function's locals. That is because the previous
+checkpoint captured `globals` instead of the current environment.
+
+Fixing it is a one-line change. Understanding why it works is the lesson.
+
+<Why>
+A closure is a function plus the environment it was declared in. The environment
+is shared through `Rc<RefCell<_>>`, so it stays alive as long as the closure
+does, even after the declaring call has returned. Capturing the value instead
+would snapshot the state; capturing the environment means the closure sees later
+changes — which is exactly what a counter needs.
+</Why>
+
+<Callout type="definition">
+A **closure** is a function value that keeps a reference to its lexical
+environment. It can read and mutate variables from that environment after the
+enclosing call has finished.
+</Callout>
+
+## The change
+
+```rust title="src/interpreter.rs"
+            Stmt::Function(declaration) => {
+                let function = LoxFunction {
+                    declaration: declaration.clone(),
+                    closure: self.environment.clone(),
+                    is_initializer: false,
+                };
+                self.environment.borrow_mut().define(
+                    &declaration.name.lexeme,
+                    Value::Function(Rc::new(function)),
+                );
+                Ok(Flow::Normal)
+            }
+```
+
+The only difference from lesson 15 is `closure: self.environment.clone()`
+instead of `self.globals.clone()`.
+
+`self.environment` is the scope where the `fun` statement executed. Cloning the
+`EnvRef` increments the `Rc` count; the scope now has two owners: the enclosing
+execution and the function value. When the enclosing call returns, its
+environment handle is dropped, but the closure still holds the scope alive.
+
+<Callout type="gotcha">
+Clone the `Rc`, not the environment's contents. `EnvRef` is
+`Rc<RefCell<Environment>>`; `.clone()` copies the pointer. Copying the `HashMap`
+would snapshot the values and break mutation-based closures.
+</Callout>
+
+## A counter that remembers
+
+```text
+fun makeCounter() {
+  var count = 0;
+  fun increment() {
+    count = count + 1;
+    return count;
+  }
+  return increment;
+}
+
+var counter = makeCounter();
+print counter();
+print counter();
+```
+
+```text
+1
+2
+```
+
+Trace the environments:
+
+1. `makeCounter` runs in a call environment containing `count`.
+2. `increment` is declared there, so its closure points at that environment.
+3. `makeCounter` returns `increment`; the call environment would normally die,
+   but the closure keeps it alive.
+4. Each `counter()` runs with a parameter environment enclosing the captured
+   one. `count` is found at distance 1, mutated, and the change persists.
+
+<Diagram
+  code={`flowchart LR
+  Global[globals] --> Call["makeCounter() env: count"]
+  Call --> Params["increment() params"]
+  Params -->|lookup count| Call`}
+  caption="The closure keeps the makeCounter call environment alive."
+/>
+
+## Each closure gets its own scope
+
+```text
+var first = makeCounter();
+var second = makeCounter();
+print first();   // 1
+print first();   // 2
+print second();  // 1
+```
+
+Each call to `makeCounter` creates a fresh environment. The two closures do not
+share `count`. This is the test that distinguishes a real closure from a global
+counter.
+
+If you wanted shared state, you would declare both functions in the same
+enclosing scope; then both closures would capture the same environment.
+
+## Tests
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn closures_capture_their_environment() {
+        let source = r#"
+fun makeCounter() {
+  var count = 0;
+  fun increment() {
+    count = count + 1;
+    return count;
+  }
+  return increment;
+}
+var counter = makeCounter();
+print counter();
+print counter();
+"#;
+        assert_eq!(run(source).unwrap(), "1\n2\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn each_closure_has_its_own_state() {
+        let source = r#"
+fun makeCounter() {
+  var count = 0;
+  fun increment() {
+    count = count + 1;
+    return count;
+  }
+  return increment;
+}
+var first = makeCounter();
+var second = makeCounter();
+print first();
+print first();
+print second();
+"#;
+        assert_eq!(run(source).unwrap(), "1\n2\n1\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn closures_read_outer_locals() {
+        let source = r#"
+fun outer() {
+  var x = "captured";
+  fun inner() { return x; }
+  return inner;
+}
+print outer()();
+"#;
+        assert_eq!(run(source).unwrap(), "captured\n");
+    }
+```
+
+<Callout type="worth-knowing">
+This is the payoff of `Rc<RefCell<_>>`. A closure needs shared, mutable access to
+a scope that outlives the stack frame that created it. `Rc` provides the sharing
+and the lifetime; `RefCell` provides mutation through a shared handle. The
+borrow checker still guarantees that only one mutable borrow exists at a time —
+just at runtime instead of compile time.
+</Callout>
+
+<Challenge>
+Write a function that returns two closures sharing one counter: one increments,
+one reads. Calling the incrementer twice should make the reader print `2`.
+Before coding, predict how many environments are created and which one both
+closures capture.
+</Challenge>
+
+<Callout type="hint">
+Declare `var count = 0;` in the outer function, then declare `increment` and
+`read` in the same scope and return a value containing both — or simply return
+the reader after calling the incrementer inside another returned function. The
+point is that both closures must capture the *same* `EnvRef`, not two copies.
+</Callout>
+
+<Summary>
+Closures work because a function value owns a reference to the environment where
+it was declared, not a copy of the values. Counters, callbacks, and shared state
+all follow from that. The checkpoint **interp-ch-16-closures** proves state
+persists across calls and stays isolated between closures. Next, the resolver
+turns name lookup into a static depth.
+</Summary>
