@@ -226,10 +226,10 @@ so division and comments are distinguished before the scanner gives up.
 
 <Diagram
   code={`flowchart TD
-  Slash["/"] --> Next{Next char}
-  Next -->|"/"| Line[Skip to newline]
-  Next -->|"*"| Block[Skip to */, count lines]
-  Next -->|other| Div[Slash token]`}
+  Slash["/"] --> Next{"next char"}
+  Next --> Line["/ → skip to newline"]
+  Next --> Block["* → skip to */"]
+  Next --> Div["other → slash token"]`}
   caption="One character, three meanings: the next character decides."
 />
 
