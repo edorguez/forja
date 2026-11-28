@@ -5,17 +5,20 @@ pub mod token;
 pub use error::LoxError;
 pub use token::{Token, TokenKind};
 
-use scanner::Scanner;
-
 /// Run a Lox source string and return everything the program produced.
 ///
-/// Checkpoint 5 prints the token stream so the scanner is observable from the
-/// CLI before the parser exists.
+/// Checkpoint 6 prints the token stream with source lines; the parser takes
+/// over from here.
 pub fn run(source: &str) -> Result<String, LoxError> {
-    let tokens = Scanner::new(source).scan_tokens()?;
+    let tokens = scanner::scan_tokens(source)?;
     let mut output = String::new();
     for token in tokens {
-        output.push_str(&format!("{:?} '{}'\n", token.kind, token.lexeme));
+        output.push_str(&format!(
+            "{:>2}  {:<14} '{}'\n",
+            token.line,
+            format!("{:?}", token.kind),
+            token.lexeme
+        ));
     }
     Ok(output)
 }

@@ -1,6 +1,12 @@
 use crate::error::LoxError;
 use crate::token::{Token, TokenKind};
 
+/// Scan a source string into tokens. The convenience entry point used by the
+/// pipeline and the tests.
+pub fn scan_tokens(source: &str) -> Result<Vec<Token>, LoxError> {
+    Scanner::new(source).scan_tokens()
+}
+
 /// Walks the source exactly once, producing a token stream.
 pub struct Scanner<'a> {
     chars: std::iter::Peekable<std::str::CharIndices<'a>>,
@@ -387,5 +393,53 @@ mod tests {
     fn rejects_unterminated_block_comments() {
         let error = Scanner::new("/* open").scan_tokens().unwrap_err();
         assert!(error.to_string().contains("unterminated block comment"));
+    }
+
+    #[test]
+    fn scans_a_whole_program() {
+        let program = r#"
+// a whole little program
+fun fib(n) {
+  if (n < 2) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+
+var answer = fib(10);
+print "answer: " + answer;
+"#;
+        let tokens = scan(program);
+        let kinds: Vec<TokenKind> = tokens.iter().map(|token| token.kind).collect();
+
+        for expected in [
+            TokenKind::Fun,
+            TokenKind::If,
+            TokenKind::Return,
+            TokenKind::Var,
+            TokenKind::Print,
+            TokenKind::String,
+            TokenKind::Number,
+            TokenKind::Less,
+            TokenKind::Plus,
+            TokenKind::LeftBrace,
+            TokenKind::RightBrace,
+        ] {
+            assert!(kinds.contains(&expected), "missing {expected:?}");
+        }
+
+        assert!(tokens
+            .iter()
+            .any(|token| token.kind == TokenKind::String && token.lexeme == "\"answer: \""));
+        assert_eq!(kinds.last(), Some(&TokenKind::Eof));
+    }
+
+    #[test]
+    fn reports_the_line_of_an_unexpected_character() {
+        let error = Scanner::new("+\n@").scan_tokens().unwrap_err();
+        assert!(error.to_string().contains("[line 2]"));
+    }
+
+    #[test]
+    fn the_convenience_function_scans() {
+        assert_eq!(scan_tokens("+").unwrap()[0].kind, TokenKind::Plus);
     }
 }
