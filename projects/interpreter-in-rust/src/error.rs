@@ -6,4 +6,7 @@ use thiserror::Error;
 pub enum LoxError {
     #[error("io error: {0}")]
     Io(String),
+
+    #[error("[line {line}] scan error: {message}")]
+    Scan { line: usize, message: String },
 }
