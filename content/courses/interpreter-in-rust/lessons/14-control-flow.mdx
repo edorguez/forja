@@ -1,0 +1,297 @@
+---
+title: Control Flow
+module: evaluating
+order: 14
+estMinutes: 35
+checkpoint: interp-ch-14-control-flow
+objectives:
+  - Execute if/else and while statements
+  - Desugar for loops into blocks and while loops
+  - Short-circuit logical operators without evaluating the right side
+---
+
+Variables can hold values, but a program still runs top to bottom. Control flow
+changes that: conditionals choose a path, loops repeat one, and logical operators
+skip work that should not happen.
+
+This lesson adds `if`/`else`, `while`, `for`, and `or`/`and`. The parser does most
+of the structural work; the interpreter only needs two statement cases and one
+expression case.
+
+<Why>
+A tree-walk interpreter executes control flow by choosing which subtree to walk.
+`if` walks one branch; `while` walks the body repeatedly while the condition is
+truthy. `for` needs no runtime support at all: desugaring it into a block and a
+while keeps the interpreter smaller and makes the loop's scope explicit.
+</Why>
+
+## The logical operators
+
+`or` and `and` bind looser than equality, so they sit at the top of the
+expression ladder, under assignment.
+
+```rust title="src/parser.rs"
+    fn or(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.and()?;
+
+        while self.matches(&[TokenKind::Or]) {
+            let operator = self.previous();
+            let right = self.and()?;
+            expr = Expr::Logical {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+
+    fn and(&mut self) -> Result<Expr, LoxError> {
+        let mut expr = self.equality()?;
+
+        while self.matches(&[TokenKind::And]) {
+            let operator = self.previous();
+            let right = self.equality()?;
+            expr = Expr::Logical {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+            };
+        }
+
+        Ok(expr)
+    }
+```
+
+They build a `Logical` node, not a `Binary` node. That distinction matters at
+runtime: both operands are evaluated for `+`, but the right side of `and`/`or`
+must be skipped when the left side already decides the result.
+
+```rust title="src/interpreter.rs"
+            Expr::Logical {
+                left,
+                operator,
+                right,
+            } => {
+                let left = self.evaluate(left)?;
+                let short_circuits = match operator.kind {
+                    TokenKind::Or => left.is_truthy(),
+                    TokenKind::And => !left.is_truthy(),
+                    _ => false,
+                };
+                if short_circuits {
+                    Ok(left)
+                } else {
+                    self.evaluate(right)
+                }
+            }
+```
+
+Short-circuiting returns the **operand**, not a coerced boolean. `nil or "x"`
+returns `"x"`; `"a" and "b"` returns `"b"`. That is the same choice JavaScript
+and Python make, and it is what makes `user and user.name` useful.
+
+<Callout type="gotcha">
+`0` is truthy in this language. Only `nil` and `false` are falsy. If you expect
+C-like zero-is-false behaviour, `if (0)` will surprise you. The rule is stated
+once, in `is_truthy`, and every condition uses it.
+</Callout>
+
+## If and while
+
+The parser keeps conditions in parentheses and bodies as single statements:
+
+```rust title="src/parser.rs"
+    fn if_statement(&mut self) -> Result<Stmt, LoxError> {
+        self.consume(TokenKind::LeftParen, "expect '(' after 'if'")?;
+        let condition = self.expression()?;
+        self.consume(TokenKind::RightParen, "expect ')' after if condition")?;
+
+        let then_branch = Box::new(self.statement()?);
+        let else_branch = if self.matches(&[TokenKind::Else]) {
+            Some(Box::new(self.statement()?))
+        } else {
+            None
+        };
+
+        Ok(Stmt::If {
+            condition,
+            then_branch,
+            else_branch,
+        })
+    }
+```
+
+```rust title="src/parser.rs"
+    fn while_statement(&mut self) -> Result<Stmt, LoxError> {
+        self.consume(TokenKind::LeftParen, "expect '(' after 'while'")?;
+        let condition = self.expression()?;
+        self.consume(TokenKind::RightParen, "expect ')' after while condition")?;
+        let body = Box::new(self.statement()?);
+        Ok(Stmt::While { condition, body })
+    }
+```
+
+A body is a statement, so it can be one expression or a block. `while (i < 3) i = i + 1;` and `while (i < 3) { ... }` both parse without a special case.
+
+The interpreter walks the chosen subtree:
+
+```rust title="src/interpreter.rs"
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                if self.evaluate(condition)?.is_truthy() {
+                    self.execute(then_branch)?;
+                } else if let Some(else_branch) = else_branch {
+                    self.execute(else_branch)?;
+                }
+            }
+            Stmt::While { condition, body } => {
+                while self.evaluate(condition)?.is_truthy() {
+                    self.execute(body)?;
+                }
+            }
+```
+
+`while` re-evaluates the condition before every iteration. If the body changes a
+variable the condition reads, the loop sees the change.
+
+## For is sugar
+
+```rust title="src/parser.rs"
+    fn for_statement(&mut self) -> Result<Stmt, LoxError> {
+        self.consume(TokenKind::LeftParen, "expect '(' after 'for'")?;
+
+        let initializer = if self.matches(&[TokenKind::Semicolon]) {
+            None
+        } else if self.matches(&[TokenKind::Var]) {
+            Some(self.var_declaration()?)
+        } else {
+            Some(self.expression_statement()?)
+        };
+
+        let condition = if !self.check(TokenKind::Semicolon) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        self.consume(
+            TokenKind::Semicolon,
+            "expect ';' after loop condition",
+        )?;
+
+        let increment = if !self.check(TokenKind::RightParen) {
+            Some(self.expression()?)
+        } else {
+            None
+        };
+        self.consume(TokenKind::RightParen, "expect ')' after for clauses")?;
+
+        let mut body = self.statement()?;
+        if let Some(increment) = increment {
+            body = Stmt::Block(vec![body, Stmt::Expression(increment)]);
+        }
+
+        let condition = condition.unwrap_or(Expr::Literal(Literal::Bool(true)));
+        body = Stmt::While {
+            condition,
+            body: Box::new(body),
+        };
+
+        if let Some(initializer) = initializer {
+            body = Stmt::Block(vec![initializer, body]);
+        }
+
+        Ok(body)
+    }
+```
+
+The desugaring is worth tracing for `for (var i = 0; i < 3; i = i + 1) print i;`:
+
+1. the initializer becomes a `var` statement
+2. the body and increment become a block
+3. that block becomes a `while` with the condition
+4. the whole thing is wrapped in a block so `i` is scoped to the loop
+
+The interpreter never sees a `for`. It only sees a block containing a variable
+declaration and a while loop.
+
+<Diagram
+  code={`flowchart LR
+  For["for (init; cond; inc) body"] --> Block[block]
+  Block --> Init[init]
+  Block --> While[while (cond)]
+  While --> Body[body]
+  While --> Inc[inc at end of body]`}
+  caption="Desugaring keeps one loop primitive: while."
+/>
+
+## Tests
+
+```rust title="src/parser.rs"
+    #[test]
+    fn parses_if_else() {
+        let statements = parse_program("if (true) print 1; else print 2;");
+        assert_eq!(statements[0].to_sexpr(), "(if true (print 1) (print 2))");
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn desugars_for_into_a_block_and_while() {
+        let statements = parse_program("for (var i = 0; i < 3; i = i + 1) print i;");
+        let sexpr = statements[0].to_sexpr();
+        assert!(sexpr.starts_with("(block (var i 0) (while (< i 3)"));
+        assert!(sexpr.contains("(= i (+ i 1))"));
+    }
+```
+
+The interpreter tests exercise the loop end to end:
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn executes_for_loops() {
+        let source = r#"
+var sum = 0;
+for (var i = 1; i <= 5; i = i + 1) {
+  sum = sum + i;
+}
+print sum;
+"#;
+        assert_eq!(run(source).unwrap(), "15\n");
+    }
+```
+
+```rust title="src/interpreter.rs"
+    #[test]
+    fn logical_operators_short_circuit() {
+        assert_eq!(run("print true or missing;").unwrap(), "true\n");
+        assert_eq!(run("print false and missing;").unwrap(), "false\n");
+    }
+```
+
+The short-circuit test uses an undefined variable on purpose: if the right side
+were evaluated, the program would fail.
+
+<Challenge>
+Add a `break` statement. It needs a new control-flow signal (a `Flow::Break`, or
+an error-like enum) that blocks and loops propagate. `while` should catch it and
+stop; a `break` outside a loop should be an error. Before coding, decide what
+`break` inside a function should do.
+</Challenge>
+
+<Callout type="hint">
+`execute` already returns a `Flow`-like result in later checkpoints. Add a
+`Break` variant, propagate it through blocks and `if`, and let `while` consume
+it. The parser needs a `Break` token kind and a statement arm.
+</Callout>
+
+<Summary>
+Control flow is in place: `if`/`else`, `while`, desugared `for`, and
+short-circuiting logical operators that return operands. The checkpoint
+**interp-ch-14-control-flow** runs loops and conditionals against real values.
+Next, functions make control flow reusable.
+</Summary>
