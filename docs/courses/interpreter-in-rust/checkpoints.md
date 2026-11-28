@@ -19,3 +19,4 @@
 | interp-ch-15-functions | cargo test | 76 unit + 6 golden | functions, calls, return, native clock | `src/interpreter.rs`, `LoxFunction`, `Flow` |
 | interp-ch-16-closures | cargo test | 79 unit + 7 golden | captured environments | `src/interpreter.rs`, `LoxFunction.closure` |
 | interp-ch-17-resolver | cargo test | 85 unit + 8 golden | lexical depths + early binding | `src/resolver.rs`, `Resolver`, `locals` |
+| interp-ch-18-classes | cargo test | 93 unit + 9 golden | class values, instances, fields | `src/interpreter.rs`, `LoxClass`, `LoxInstance` |

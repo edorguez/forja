@@ -1,0 +1,8 @@
+class Foo {}
+
+var f = Foo();
+f.bar = "field";
+print f.bar;
+
+print Foo;
+print f;

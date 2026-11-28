@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -5,7 +6,7 @@ use crate::ast::{Expr, Literal, Stmt};
 use crate::environment::{EnvRef, Environment};
 use crate::error::LoxError;
 use crate::token::{Token, TokenKind};
-use crate::value::{LoxFunction, NativeFunction, Value, values_equal};
+use crate::value::{LoxClass, LoxFunction, LoxInstance, NativeFunction, Value, values_equal};
 
 /// How a statement finished. `Return` unwinds until a function body catches it.
 enum Flow {
@@ -139,8 +140,27 @@ impl Interpreter {
                 };
                 Ok(Flow::Return(value))
             }
-            Stmt::Class { .. } => {
-                Err(self.runtime_error_at(0, "classes are not available yet"))
+            Stmt::Class { name, methods, .. } => {
+                let mut method_map = HashMap::new();
+
+                for method in methods {
+                    let function = LoxFunction {
+                        declaration: method.clone(),
+                        closure: self.environment.clone(),
+                        is_initializer: method.name.lexeme == "init",
+                    };
+                    method_map.insert(method.name.lexeme.clone(), Rc::new(function));
+                }
+
+                let class = Rc::new(LoxClass {
+                    name: name.lexeme.clone(),
+                    superclass: None,
+                    methods: method_map,
+                });
+                self.environment
+                    .borrow_mut()
+                    .define(&name.lexeme, Value::Class(class));
+                Ok(Flow::Normal)
             }
         }
     }
@@ -236,10 +256,40 @@ impl Interpreter {
                 }
                 self.call_value(callee, paren, values)
             }
-            Expr::Get { name, .. } => {
-                Err(self.runtime_error(name, "only instances have properties"))
+            Expr::Get { object, name } => {
+                let object = self.evaluate(object)?;
+                match object {
+                    Value::Instance(instance) => {
+                        let field = instance.borrow().fields.get(&name.lexeme).cloned();
+                        match field {
+                            Some(value) => Ok(value),
+                            None => Err(self.runtime_error(
+                                name,
+                                format!("undefined property '{}'", name.lexeme),
+                            )),
+                        }
+                    }
+                    _ => Err(self.runtime_error(name, "only instances have properties")),
+                }
             }
-            Expr::Set { name, .. } => Err(self.runtime_error(name, "only instances have fields")),
+            Expr::Set {
+                object,
+                name,
+                value,
+            } => {
+                let object = self.evaluate(object)?;
+                let value = self.evaluate(value)?;
+                match object {
+                    Value::Instance(instance) => {
+                        instance
+                            .borrow_mut()
+                            .fields
+                            .insert(name.lexeme.clone(), value.clone());
+                        Ok(value)
+                    }
+                    _ => Err(self.runtime_error(name, "only instances have fields")),
+                }
+            }
             Expr::This { keyword, .. } => {
                 Err(self.runtime_error(keyword, "cannot use 'this' outside a method"))
             }
@@ -307,6 +357,16 @@ impl Interpreter {
                     return Err(self.arity_error(paren, native.arity, arguments.len()));
                 }
                 (native.function)(&arguments).map_err(|message| self.runtime_error(paren, message))
+            }
+            Value::Class(class) => {
+                if !arguments.is_empty() {
+                    return Err(self.arity_error(paren, 0, arguments.len()));
+                }
+                let instance = Rc::new(RefCell::new(LoxInstance {
+                    class: class.clone(),
+                    fields: HashMap::new(),
+                }));
+                Ok(Value::Instance(instance))
             }
             _ => Err(self.runtime_error(paren, "can only call functions and classes")),
         }
@@ -624,5 +684,39 @@ var a = "global";
 }
 "#;
         assert_eq!(run(source).unwrap(), "global\nglobal\n");
+    }
+
+    #[test]
+    fn creates_instances_and_reads_fields() {
+        assert_eq!(
+            run("class Foo {} var f = Foo(); f.bar = 1; print f.bar;").unwrap(),
+            "1\n"
+        );
+    }
+
+    #[test]
+    fn prints_classes_and_instances() {
+        assert_eq!(
+            run("class Foo {} print Foo; print Foo();").unwrap(),
+            "Foo\nFoo instance\n"
+        );
+    }
+
+    #[test]
+    fn reports_unknown_properties() {
+        let error = run("class Foo {} print Foo().missing;").unwrap_err();
+        assert!(error.to_string().contains("undefined property 'missing'"));
+    }
+
+    #[test]
+    fn rejects_fields_on_non_instances() {
+        let error = run("var a = 1; a.b = 2;").unwrap_err();
+        assert!(error.to_string().contains("only instances have fields"));
+    }
+
+    #[test]
+    fn classes_without_initializers_take_no_arguments() {
+        let error = run("class Foo {} Foo(1);").unwrap_err();
+        assert!(error.to_string().contains("expected 0 arguments but got 1"));
     }
 }

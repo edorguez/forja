@@ -38,6 +38,9 @@ impl Parser {
     }
 
     fn declaration(&mut self) -> Result<Stmt, LoxError> {
+        if self.matches(&[TokenKind::Class]) {
+            return self.class_declaration();
+        }
         if self.matches(&[TokenKind::Fun]) {
             return self.function("function");
         }
@@ -45,6 +48,26 @@ impl Parser {
             return self.var_declaration();
         }
         self.statement()
+    }
+
+    fn class_declaration(&mut self) -> Result<Stmt, LoxError> {
+        let name = self.consume(TokenKind::Identifier, "expect class name")?;
+        self.consume(TokenKind::LeftBrace, "expect '{' before class body")?;
+
+        let mut methods = Vec::new();
+        while !self.check(TokenKind::RightBrace) && !self.is_at_end() {
+            match self.function("method")? {
+                Stmt::Function(declaration) => methods.push(declaration),
+                _ => unreachable!("function() always returns a function statement"),
+            }
+        }
+
+        self.consume(TokenKind::RightBrace, "expect '}' after class body")?;
+        Ok(Stmt::Class {
+            name,
+            superclass: None,
+            methods,
+        })
     }
 
     fn function(&mut self, kind: &str) -> Result<Stmt, LoxError> {
@@ -242,6 +265,13 @@ impl Parser {
                     id,
                 });
             }
+            if let Expr::Get { object, name } = expr {
+                return Ok(Expr::Set {
+                    object,
+                    name,
+                    value: Box::new(value),
+                });
+            }
 
             return Err(self.error(&equals, "invalid assignment target"));
         }
@@ -366,8 +396,18 @@ impl Parser {
     fn call(&mut self) -> Result<Expr, LoxError> {
         let mut expr = self.primary()?;
 
-        while self.matches(&[TokenKind::LeftParen]) {
-            expr = self.finish_call(expr)?;
+        loop {
+            if self.matches(&[TokenKind::LeftParen]) {
+                expr = self.finish_call(expr)?;
+            } else if self.matches(&[TokenKind::Dot]) {
+                let name = self.consume(TokenKind::Identifier, "expect property name after '.'")?;
+                expr = Expr::Get {
+                    object: Box::new(expr),
+                    name,
+                };
+            } else {
+                break;
+            }
         }
 
         Ok(expr)
@@ -695,5 +735,27 @@ mod tests {
     fn parses_return_without_a_value() {
         let statements = parse_program("fun f() { return; }");
         assert_eq!(statements[0].to_sexpr(), "(fun f () (return))");
+    }
+
+    #[test]
+    fn parses_class_declarations() {
+        let statements = parse_program("class Foo {}");
+        assert_eq!(statements[0].to_sexpr(), "(class Foo)");
+    }
+
+    #[test]
+    fn parses_methods_inside_classes() {
+        let statements = parse_program("class Foo { bar() { return 1; } }");
+        assert_eq!(
+            statements[0].to_sexpr(),
+            "(class Foo (bar () (return 1)))"
+        );
+    }
+
+    #[test]
+    fn parses_property_access_and_assignment() {
+        let statements = parse_program("f.bar = 1; print f.bar;");
+        assert_eq!(statements[0].to_sexpr(), "(set f bar 1)");
+        assert_eq!(statements[1].to_sexpr(), "(print (get f bar))");
     }
 }
