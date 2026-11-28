@@ -8,3 +8,4 @@
 | interp-ch-04-identifiers | cargo test | 13 passed | maximal munch + keywords | `src/scanner.rs`, `TokenKind::keyword`, `identifier` |
 | interp-ch-05-literals | cargo test | 19 passed | numbers, strings, comments | `src/scanner.rs`, `number`, `string`, `slash` |
 | interp-ch-06-scanner-tests | cargo test | 22 passed | full-program scan + errors | `src/scanner.rs`, `scan_tokens` |
+| interp-ch-07-ast | cargo test | 26 passed | AST + Box + printer | `src/ast.rs`, `Expr`, `Stmt`, `FunctionDecl` |
