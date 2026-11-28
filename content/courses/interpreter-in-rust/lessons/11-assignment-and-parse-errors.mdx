@@ -1,0 +1,166 @@
+---
+title: Assignment and Parse Errors
+module: parsing
+order: 11
+estMinutes: 35
+checkpoint: interp-ch-11-assignment
+objectives:
+  - Parse assignment as a right-associative expression
+  - Validate that the left side is a real assignment target
+  - Reuse the variable's expression id in the assignment node
+---
+
+Variables can be declared, but they cannot change yet. Assignment is the last
+piece of the expression grammar, and it has two properties that distinguish it
+from every operator so far: it is right-associative, and its left side must be a
+storage location, not an arbitrary expression.
+
+This lesson adds assignment and the parse error that protects it.
+
+<Why>
+Assignment looks like a binary operator, but `1 = 2` is not a type error — it is
+not even a meaningful expression. Catching that in the parser gives an immediate,
+precise error instead of a runtime surprise. Right associativity is what makes
+`a = b = 2` mean `a = (b = 2)`, which is the only reading that assigns to both
+names.
+</Why>
+
+<Callout type="definition">
+An **l-value** is an expression that can appear on the left of an assignment
+because it names a storage location. A variable is an l-value; a literal or a
+binary expression is not.
+</Callout>
+
+## The assignment layer
+
+```rust title="src/parser.rs"
+    fn expression(&mut self) -> Result<Expr, LoxError> {
+        self.assignment()
+    }
+
+    fn assignment(&mut self) -> Result<Expr, LoxError> {
+        let expr = self.equality()?;
+
+        if self.matches(&[TokenKind::Equal]) {
+            let equals = self.previous();
+            let value = self.assignment()?;
+
+            if let Expr::Variable { name, id } = expr {
+                return Ok(Expr::Assign {
+                    name,
+                    value: Box::new(value),
+                    id,
+                });
+            }
+
+            return Err(self.error(&equals, "invalid assignment target"));
+        }
+
+        Ok(expr)
+    }
+```
+
+Read the shape carefully:
+
+- `assignment` calls `equality` for its left side. Assignment binds looser than
+  every binary operator, so `a = 1 + 2` parses as `a = (1 + 2)`.
+- When an `=` is found, the right side calls `assignment` **again**, not
+  `equality`. That single recursive call is what makes assignment
+  right-associative.
+- The left side is matched against `Expr::Variable`. Anything else is rejected at
+  the `=` token.
+
+The `id` is carried over from the variable expression into the assignment. The
+resolver will use it to find the same lexical slot; reusing the id is what keeps
+the target and the assignment connected.
+
+<Callout type="gotcha">
+`a = b = 2` is not parsed as `(a = b) = 2`. The right-hand side is parsed first,
+recursively, so the tree is `(= a (= b 2))`. If you call `equality` for the right
+side instead, the inner `b = 2` is never recognized as an assignment.
+</Callout>
+
+## Why `1 = 2` fails in the parser
+
+`1` is a literal, not a variable. The parser has already built the left
+expression when it sees `=`, so it can reject the target immediately.
+
+```text
+[line 1] parse error at '=': invalid assignment target
+```
+
+This is a structural error, not a type error. The language has no notion of an
+assignment to a non-location, so there is nothing for the evaluator to decide.
+
+<Diagram
+  code={`flowchart TD
+  Expr[expression] --> Assign[assignment]
+  Assign --> Equality[equality]
+  Assign -->|sees =| Right[assignment again]
+  Right -->|b = 2| Nested[nested assignment]`}
+  caption="The right side recurses, so assignment associates to the right."
+/>
+
+## Tests
+
+```rust title="src/parser.rs"
+    #[test]
+    fn parses_assignment() {
+        let statements = parse_program("var a = 1; a = a + 1;");
+        assert_eq!(statements[1].to_sexpr(), "(= a (+ a 1))");
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn assignment_is_right_associative() {
+        let statements = parse_program("a = b = 2;");
+        assert_eq!(statements[0].to_sexpr(), "(= a (= b 2))");
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn assignment_binds_looser_than_arithmetic() {
+        let statements = parse_program("a = 1 + 2 * 3;");
+        assert_eq!(statements[0].to_sexpr(), "(= a (+ 1 (* 2 3)))");
+    }
+```
+
+```rust title="src/parser.rs"
+    #[test]
+    fn rejects_an_invalid_assignment_target() {
+        let tokens = scanner::scan_tokens("1 = 2;").unwrap();
+        let error = Parser::new(tokens).parse().unwrap_err();
+        assert!(error.to_string().contains("invalid assignment target"));
+    }
+```
+
+The first three tests state the grammar; the fourth states the guard.
+
+<Callout type="worth-knowing">
+When classes arrive, property assignment gets the same treatment: `Get` on the
+left becomes `Set`. The general rule is "parse the left side, then inspect its
+shape." That is why assignment lives in its own method instead of a generic
+binary loop.
+</Callout>
+
+<Challenge>
+Add compound assignment for `+=`. The scanner needs a `PlusEqual` token, and the
+parser can desugar `a += 1` into `a = a + 1`. Before coding, predict which
+expression id the desugared assignment should reuse and why.
+</Challenge>
+
+<Callout type="hint">
+Reuse the id from the target variable in both the read and the assign. The
+desugared tree is `Assign { id, value: Binary(Variable { id }, +, 1) }`; the
+resolver has one slot to resolve, not two.
+</Callout>
+
+<Summary>
+Assignment is parsed as a right-associative expression whose target must be a
+variable, with an immediate error for anything else. The checkpoint
+**interp-ch-11-assignment** passes its grammar and guard tests. The parser now
+covers the whole language surface it will need for a while. Next, values: the
+tree stops being a picture and starts producing results.
+</Summary>
