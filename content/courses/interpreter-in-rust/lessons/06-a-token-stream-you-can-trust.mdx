@@ -1,0 +1,187 @@
+---
+title: A Token Stream You Can Trust
+module: scanning
+order: 6
+estMinutes: 30
+checkpoint: interp-ch-06-scanner-tests
+objectives:
+  - Exercise the scanner on a realistic full program
+  - Expose an ergonomic scanning entry point for the pipeline
+  - Report scan errors with accurate line numbers
+---
+
+The scanner knows every token shape. Now it has to earn trust. A collection of
+small tests proves the pieces; a full-program test proves the pieces work
+together. This lesson adds that proof, a cleaner API, and line-accurate errors.
+
+This is the last scanning checkpoint. After it, the parser can be written
+against a token stream you have actually seen running.
+
+<Why>
+Unit tests can pass while the composition is wrong. A program that mixes
+comments, keywords, strings, numbers, and operators exercises the dispatch order
+and the cursor in one pass. And the pipeline deserves a one-line entry point —
+`Scanner::new(source).scan_tokens()` at every call site is noise that hides the
+actual pipeline.
+</Why>
+
+## One function, one job
+
+The scanner's method consumes `self`, which is correct: a scanner walks its
+source once and is then done. The free function wraps construction so callers
+do not repeat it.
+
+```rust title="src/scanner.rs"
+/// Scan a source string into tokens. The convenience entry point used by the
+/// pipeline and the tests.
+pub fn scan_tokens(source: &str) -> Result<Vec<Token>, LoxError> {
+    Scanner::new(source).scan_tokens()
+}
+```
+
+This is a small API decision with a real payoff: the pipeline reads
+`scan_tokens(source)`, and tests read the same thing. The method still exists for
+callers that already own a scanner.
+
+<Callout type="worth-knowing">
+Consuming `self` in `scan_tokens` is a Rust ownership signal: the scanner is
+single-use. If a caller needs to scan twice, it constructs twice. That is
+cheaper to reason about than a scanner with a reset method and hidden state.
+</Callout>
+
+## A whole program, not a snippet
+
+The full-program test scans a small fib program that uses comments, a function
+declaration, control flow, a variable, a string, and arithmetic.
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn scans_a_whole_program() {
+        let program = r#"
+// a whole little program
+fun fib(n) {
+  if (n < 2) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+
+var answer = fib(10);
+print "answer: " + answer;
+"#;
+        let tokens = scan(program);
+        let kinds: Vec<TokenKind> = tokens.iter().map(|token| token.kind).collect();
+
+        for expected in [
+            TokenKind::Fun,
+            TokenKind::If,
+            TokenKind::Return,
+            TokenKind::Var,
+            TokenKind::Print,
+            TokenKind::String,
+            TokenKind::Number,
+            TokenKind::Less,
+            TokenKind::Plus,
+            TokenKind::LeftBrace,
+            TokenKind::RightBrace,
+        ] {
+            assert!(kinds.contains(&expected), "missing {expected:?}");
+        }
+
+        assert!(tokens
+            .iter()
+            .any(|token| token.kind == TokenKind::String && token.lexeme == "\"answer: \""));
+        assert_eq!(kinds.last(), Some(&TokenKind::Eof));
+    }
+```
+
+The test asserts three different things:
+
+- the token kinds include every construct the program uses
+- the string lexeme is preserved exactly, quotes included
+- the stream ends with EOF
+
+It does **not** assert the full token vector. That would make every future
+language addition break the test. The full exact-order check belongs in golden
+CLI tests once the parser exists; the scanner test checks presence and endings.
+
+<Callout type="gotcha">
+A `contains` test can pass on a duplicate or misplaced token. That is a
+deliberate trade here: the scanner's smaller tests pin exact order for
+individual shapes, while this test checks that composition does not lose a
+category. Do not replace both with only this test.
+</Callout>
+
+## Errors must point at the right line
+
+An unexpected character after a newline is the smallest useful error test:
+
+```rust title="src/scanner.rs"
+    #[test]
+    fn reports_the_line_of_an_unexpected_character() {
+        let error = Scanner::new("+\n@").scan_tokens().unwrap_err();
+        assert!(error.to_string().contains("[line 2]"));
+    }
+```
+
+The scanner stops at the first error. There is no recovery and no second error;
+that is a deliberate simplification for a first interpreter. The parser will
+make the same choice in the next module.
+
+## The pipeline entry point
+
+`run` now calls the free function and prints a readable token table with lines:
+
+```rust title="src/lib.rs"
+pub fn run(source: &str) -> Result<String, LoxError> {
+    let tokens = scanner::scan_tokens(source)?;
+    let mut output = String::new();
+    for token in tokens {
+        output.push_str(&format!(
+            "{:>2}  {:<14} '{}'\n",
+            token.line,
+            format!("{:?}", token.kind),
+            token.lexeme
+        ));
+    }
+    Ok(output)
+}
+```
+
+The format is intentionally diagnostic: line, kind, lexeme. When the parser
+disagrees with the scanner, this table is the first place to look.
+
+```text
+ 1  Fun            'fun'
+ 1  Identifier     'fib'
+ 1  LeftParen      '('
+ 1  Identifier     'n'
+ 1  RightParen     ')'
+ 1  LeftBrace      '{'
+```
+
+<Diagram
+  code={`flowchart LR
+  Snippets[Shape tests] --> Program[Full-program test]
+  Program --> Errors[Error-line test]
+  Errors --> Pipeline[Pipeline entry point]
+  Pipeline --> Parser[Parser]`}
+  caption="Trust is layered: shapes, composition, errors, then the next stage."
+/>
+
+<Challenge>
+An unterminated block comment reports the line where the file ended, not where
+the comment started. Capture the opening line in `slash` and report that
+instead. Add a test with a comment that starts on line 1 and runs to line 2.
+</Challenge>
+
+<Callout type="hint">
+Record `let start_line = self.line;` before entering the block-comment loop, and
+use it in the `unterminated block comment` error. The scanner's current line at
+EOF is a different fact from where the comment began.
+</Callout>
+
+<Summary>
+The scanner is complete and tested: every token shape, a realistic program,
+line-accurate errors, and a one-line entry point. The checkpoint
+**interp-ch-06-scanner-tests** closes the scanning module. Next you define the
+tree the parser will build: the AST.
+</Summary>
